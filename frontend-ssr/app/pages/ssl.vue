@@ -11,7 +11,7 @@ import { useRoute } from 'vue-router'
 import { CircleCheckFilled, CircleCloseFilled,InfoFilled } from '@element-plus/icons-vue';
 import { config } from '../../config/index';
 import { useMiddlewareFetch } from '../../utils/middleware';
-import { encodeTargetPath, extractTarget, getStatusCodeClass, formatTime, formatSpeed, withQuery } from '../../utils/tools';
+import { encodeTargetPath, extractTarget, extractHost, getStatusCodeClass, formatTime, formatSpeed, withQuery } from '../../utils/tools';
 import AdvancedOptions from '../components/AdvancedOptions.vue';
 const route = useRoute()
 
