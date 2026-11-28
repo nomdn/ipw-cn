@@ -172,6 +172,7 @@ jobs:
                 LDFLAGS: ${{ needs.meta.outputs.ldflags }}
               run: |
                 set -euo pipefail
+                ROOT="$(pwd)"
                 STAGE="$(mktemp -d)"
                 cp -r frontend/dist "$STAGE/console"
                 cp setting.json.example "$STAGE/"
@@ -183,11 +184,18 @@ jobs:
                     *)     GA="$t"; GOARM='' ;;
                   esac
                   bin="middleware-plus-${OS}-${t}${EXT}"
-                  CGO_ENABLED=0 GOOS="$OS" GOARCH="$GA" ${GOARM:+GOARM=$GOARM} \
-                    go build -ldflags "$LDFLAGS" -o "$STAGE/$bin" .
-                  out="../middleware-plus-${OS}-${t}.${ARCHIVE}"
+                  # GOARM 必须用 env 前缀传：${GOARM:+GOARM=..} 不被 bash 认作赋值，会当成命令名
+                  if [ -n "$GOARM" ]; then
+                    env CGO_ENABLED=0 GOOS="$OS" GOARCH="$GA" GOARM="$GOARM" \
+                      go build -ldflags "$LDFLAGS" -o "$STAGE/$bin" .
+                  else
+                    env CGO_ENABLED=0 GOOS="$OS" GOARCH="$GA" \
+                      go build -ldflags "$LDFLAGS" -o "$STAGE/$bin" .
+                  fi
+                  # out 必须是绝对路径：zip 要 cd 进 STAGE，相对 ../ 会落到 /tmp
+                  out="$ROOT/../middleware-plus-${OS}-${t}.${ARCHIVE}"
                   if [ "$ARCHIVE" = zip ]; then
-                    (cd "$STAGE" && zip -q "../$(basename "$out")" *)
+                    (cd "$STAGE" && zip -q "$out" *)
                   else
                     tar -czf "$out" -C "$STAGE" .
                   fi
