@@ -2,6 +2,29 @@
 
 本文件记录面向用户/运维的版本变更。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本（SemVer）。
 
+## [v4.3.3] - 2026-11-28
+
+### 🛠 修复
+
+- **SSL 检测结果渲染崩溃**：v4.3.2 改造时 `ssl.vue` 的 import 漏掉 `extractHost`，而「证书有效 / 不支持 IPv6」结论块仍有 12 处调用，检测完成后抛 `TypeError: extractHost is not a function`，结论区无法展示
+
+## [v4.3.2] - 2026-11-16
+
+> 拨测目标不再被截断：detail / ssl / speed 按用户输入的完整 URL（含路径与查询串）探测；whois / dns / dnssec 支持中文域名。
+
+### 🛠 修复
+
+- **拨测目标丢弃路径与查询串**：detail / ssl / speed 之前用 `extractHost` 只取 host，`https://example.com/bigfile.zip` 实际测的是首页，带 `?status=500` 这类参数的目标也失效。新增 `extractTarget`（只剥协议前缀）与 `encodeTargetPath`（目标整体编码进路径段，`?` 叠两层编码穿过框架的查询串切分）
+- **中间件转发破坏目标查询串**：h3 按字面 `?` 切分查询串，带查询串的目标经兜底转发必然拼坏。中间件改为循环解码（≤3 层）还原目标、按最小编码（`%` / `?` / `#`）拼回下游
+- **fiber 节点不解码路径参数**：带查询串目标到达节点后 `%3F` 不还原，查询串到不了真实目标。`normalizeURL` 补 `url.PathUnescape`
+- **中文域名查询失败**：whois / dns / dnssec 只认 ASCII 域名，`中文.com` 原文发送必然查不到。入口统一 `toPunycode()`（`x/net/idna` Lookup profile，与浏览器地址栏一致），fiber 版 dns / dnssec handler 同步补参数解码
+
+### ⚠️ 行为变化
+
+- 拨测目标保留路径与查询串，测速与网站检测结论与输入一致
+- tcping / ipv6tcping 不变：TCP 探测目标只有 host:port 语义
+- 未升级的旧节点上，带查询串的目标仍不生效（控制参数不受影响），需节点升级后恢复
+
 ## [v4.3.1] - 2026-11-01
 
 ### 🛠 修复
