@@ -123,6 +123,53 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform_id }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform_id }}
 
+      # ===== 冒烟测试（仅 middleware-plus amd64）=====
+      # 容器要能真正跑起来才算数：nginx 配置解析失败（如裁剪版没有 PCRE 却用了
+      # location ~ 正则）、entrypoint 起不来，都会在这里失败。
+      # arm 构建与 amd64 共用同一份 nginx.conf / entrypoint.sh，不用每个架构都测。
+      - name: Smoke test image
+        if: matrix.image == 'lemon-ipw-middleware-plus' && matrix.platform_id == 'amd64'
+        run: |
+          set -euo pipefail
+          docker buildx build --load -t mp-smoke:ci \
+            --cache-from type=gha,scope=lemon-ipw-middleware-plus-amd64 \
+            middleware-plus
+
+          cleanup() { docker rm -f mp-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run -d --name mp-smoke -p 8080:8080 mp-smoke:ci
+
+          # 等 entrypoint 把 nginx + 中间件都拉起来（首次无缓存也就几分钟，一般 <30s）
+          ok=""
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null http://127.0.0.1:8080/setup/status; then ok=1; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then
+            echo "::error::容器 60 秒内未就绪，日志如下"
+            docker logs mp-smoke
+            exit 1
+          fi
+
+          # 控制台首页必须是 HTML（静态托管 + SPA fallback 生效）
+          curl -sf http://127.0.0.1:8080/ | grep -qi '<html' || {
+            echo "::error::首页不是 HTML"; docker logs mp-smoke; exit 1; }
+
+          # 向导接口返回 JSON（nginx → 8091 代理链路通）
+          curl -sf -H 'Accept: application/json' http://127.0.0.1:8080/setup/status \
+            | grep -q '{' || { echo "::error::/setup/status 不是 JSON"; docker logs mp-smoke; exit 1; }
+
+          # 业务转发口：畸形路径应返回 400 JSON（中间件存活且 slug 守卫生效）
+          code="$(curl -s -o /tmp/v1.json -w '%{http_code}' http://127.0.0.1:8080/v1/foo)"
+          [ "$code" = "400" ] && grep -q statusCode /tmp/v1.json \
+            || { echo "::error::/v1/foo 预期 400 JSON，实际 $code: $(cat /tmp/v1.json)"; docker logs mp-smoke; exit 1; }
+
+          # 托管配置口：未知 token 应返回 404（路由没被 SPA 吞掉）
+          code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/remote-config/deadbeef)"
+          [ "$code" = "404" ] || { echo "::error::/remote-config 预期 404，实际 $code"; docker logs mp-smoke; exit 1; }
+
+          echo "smoke test OK"
+
       - name: Export digest
         run: |
           mkdir -p "${{ runner.temp }}/digests"
