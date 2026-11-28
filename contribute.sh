@@ -5,7 +5,7 @@
 # 用途：把一台闲置 Linux 机器贡献为拨测节点。
 #   - 全程无交互：端口自动挑一个空闲高位端口，节点标识随机生成
 #   - 命名与官方 install.sh 保持一致：二进制 lemonipw / 目录 /opt/lemon-ipw / 服务 lemon-ipw
-#   - 默认同时接入柠檬的两个中间件 WS 通道（多活，节点主动出站，无需公网放行端口）
+#   - 默认同时接入 LEMONIPW项目组的两个中间件 WS 通道（多活，节点主动出站，无需公网放行端口）
 #   - 安装完成后打印节点信息，提交给管理员登记即可上线
 #
 # 用法：
@@ -39,7 +39,7 @@ usage() {
 用法: sudo bash contribute.sh [选项]
 
   --port <n>        监听端口（默认：20000-65000 中的随机空闲端口）
-  --ws-url <url>    中间件 WS 地址，逗号分隔可多个（默认：柠檬两个中间件，同时连接）
+  --ws-url <url>    中间件 WS 地址，逗号分隔可多个（默认：LEMONIPW项目组两个中间件，同时连接）
   --version <tag>   指定版本（默认：取 GitHub 最新 release）
   --gh-proxy <p>    GitHub 下载加速前缀，如 https://ghfast.top/
   --ipdb            启用 IP 数据库（首次启动后台下载，约 450MB；默认关闭）

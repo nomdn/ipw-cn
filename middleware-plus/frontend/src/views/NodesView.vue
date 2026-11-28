@@ -1,0 +1,520 @@
+<script setup lang="ts">
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { CheckIcon, CircleAlertIcon, MapPinIcon, PlusIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon } from '@lucide/vue'
+import { api } from '../api'
+import { useStats } from '../useStats'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableEmpty } from '@/components/ui/table'
+
+const props = defineProps<{ mode: 'list' | 'auth' }>()
+
+const { nodes, loading, error, load } = useStats()
+const keyword = ref('')
+
+const numberFormat = new Intl.NumberFormat('zh-CN')
+const formatNumber = (n: number) => numberFormat.format(n ?? 0)
+
+const filtered = computed(() => {
+  const k = keyword.value.trim().toLowerCase()
+  if (!k) return nodes.value
+  return nodes.value.filter((n) => `${n.label} ${n.id} ${n.url}`.toLowerCase().includes(k))
+})
+
+const title = computed(() =>
+  props.mode === 'auth' ? `${filtered.value.length} 个节点凭据` : `${filtered.value.length} 个节点`,
+)
+
+/* ---------------- 新增节点 ---------------- */
+
+const STACKS = [
+  { value: 'DualStack', label: 'DualStack · IPv4 + IPv6' },
+  { value: 'IPv4', label: 'IPv4' },
+  { value: 'IPv6', label: 'IPv6' },
+]
+
+// 先连后接：节点已连上 WS、但还没在 nodes 表登记时，会出现在这份列表里。
+type PendingNode = {
+  nodeId: string
+  key: string
+  version: string
+  capabilities: string[]
+  remote: string
+  firstSeen: number
+  lastSeen: number
+  attempts: number
+}
+const pendingNodes = ref<PendingNode[]>([])
+const pendingId = ref('')
+const pendingLoading = ref(false)
+let pendingTimer: ReturnType<typeof setInterval> | undefined
+
+const selectedPending = computed(() => pendingNodes.value.find((p) => p.nodeId === pendingId.value) ?? null)
+
+async function loadPending() {
+  pendingLoading.value = true
+  try {
+    const r = await api<{ items: PendingNode[] }>('/admin/pending-nodes')
+    // 已经接入（库里有同 ID 节点）的不用再列出来，避免选了才报 409
+    const known = new Set(nodes.value.map((n) => n.id))
+    pendingNodes.value = (r.items ?? []).filter((p) => !known.has(p.nodeId))
+  } catch {
+    // 拉不到待接入列表不影响手动填写，静默处理
+  } finally {
+    pendingLoading.value = false
+  }
+}
+
+function ago(ms: number) {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
+  if (s < 5) return '刚刚'
+  if (s < 60) return `${s} 秒前`
+  return `${Math.round(s / 60)} 分钟前`
+}
+
+// 在线状态：WS 节点看长连接，HTTP 节点看最近一次转发结果，颜色沿用状态码语义色。
+const STATUS_META: Record<string, { label: string; dot: string; text: string }> = {
+  online: { label: '在线', dot: 'bg-[var(--status-2xx)]', text: 'text-foreground' },
+  offline: { label: '离线', dot: 'bg-[var(--status-5xx)]', text: 'text-foreground' },
+  idle: { label: '无流量', dot: 'bg-muted-foreground/40', text: 'text-muted-foreground' },
+}
+const statusOf = (s: string) => STATUS_META[s] ?? STATUS_META.idle
+
+// lastSeen 为 0 表示还没观测到活动，不显示时间。
+function seenAgo(ms: number) {
+  if (!ms) return ''
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
+  if (s < 10) return '刚刚'
+  if (s < 60) return `${s} 秒前`
+  if (s < 3600) return `${Math.round(s / 60)} 分钟前`
+  if (s < 86400) return `${Math.round(s / 3600)} 小时前`
+  return `${Math.round(s / 86400)} 天前`
+}
+
+// 选中待接入节点后，标识与 WS Key 都必须和注册报文一致，节点才能注册成功。
+
+
+const open = ref(false)
+const saving = ref(false)
+const formError = ref('')
+const addBtn = ref<HTMLElement | null>(null)
+const origin = ref<{ x: number; y: number } | null>(null)
+
+const blankForm = () => ({
+  id: '',
+  label: '',
+  url: '',
+  ws: true,
+  stack: 'DualStack',
+  location: false,
+  apiToken: randomKey('rt'),
+  wsKey: randomKey('wk'),
+})
+
+const form = reactive(blankForm())
+
+// 选中待接入节点后，标识与 WS Key 都必须和注册报文一致，节点才能注册成功。
+watch(pendingId, (id) => {
+  const p = pendingNodes.value.find((x) => x.nodeId === id)
+  if (!p) return
+  form.id = p.nodeId
+  if (!form.label.trim()) form.label = p.nodeId
+  form.ws = true
+  form.wsKey = p.key
+  formError.value = ''
+})
+
+function randomKey(prefix: string) {
+  const bytes = new Uint8Array(12)
+  crypto.getRandomValues(bytes)
+  return `${prefix}-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`
+}
+
+function openDialog() {
+  Object.assign(form, blankForm())
+  formError.value = ''
+  pendingId.value = ''
+  pendingNodes.value = []
+  void loadPending()
+  // 弹窗开着时每 5 秒刷一次：节点还在按 30 秒间隔重试注册，列表要能自己更新
+  if (pendingTimer) clearInterval(pendingTimer)
+  pendingTimer = setInterval(() => void loadPending(), 5000)
+  // 记下按钮中心，弹窗挂载后据此算展开起点
+  const r = addBtn.value?.getBoundingClientRect()
+  origin.value = r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
+  open.value = true
+}
+
+// 弹窗从按钮处展开：先量按钮与弹窗中心的差，写成 CSS 变量，动画由 .node-dialog 自己跑。
+// 变量没赶上首帧时会退化成从中心放大，不影响弹窗出现。
+watch(open, async (v) => {
+  if (!v) {
+    if (pendingTimer) {
+      clearInterval(pendingTimer)
+      pendingTimer = undefined
+    }
+    return
+  }
+  await nextTick()
+  const el = document.querySelector('.node-dialog') as HTMLElement | null
+  if (!el) return
+  const o = origin.value
+  const r = el.getBoundingClientRect()
+  if (!o) return
+  el.style.setProperty('--dlg-dx', `${Math.round(o.x - (r.left + r.width / 2))}px`)
+  el.style.setProperty('--dlg-dy', `${Math.round(o.y - (r.top + r.height / 2))}px`)
+  el.style.setProperty('--dlg-ox', `${Math.round(o.x - r.left)}px`)
+  el.style.setProperty('--dlg-oy', `${Math.round(o.y - r.top)}px`)
+})
+
+async function submit() {
+  formError.value = ''
+  const id = form.id.trim()
+  if (!id) {
+    formError.value = '节点标识必填'
+    return
+  }
+  if (!form.ws && !form.url.trim()) {
+    formError.value = '未启用 WS 时必须填上游地址'
+    return
+  }
+  saving.value = true
+  try {
+    await api('/admin/nodes', {
+      method: 'POST',
+      body: JSON.stringify({
+        id,
+        label: form.label.trim() || id,
+        url: form.url.trim(),
+        ws: form.ws,
+        stack: form.stack,
+        location: form.location,
+        apiToken: form.apiToken.trim(),
+        wsKey: form.wsKey.trim(),
+      }),
+    })
+    // 接入成功后从待接入列表里摘掉，不用等节点下次重连才消失
+    pendingNodes.value = pendingNodes.value.filter((p) => p.nodeId !== id)
+    open.value = false
+    await load()
+  } catch (e: any) {
+    formError.value = e?.message || '新增失败'
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="mx-auto max-w-[1200px] px-[30px] py-5 pb-14">
+    <header class="rise-in flex flex-wrap items-center justify-between gap-4">
+      <h1 class="text-[32px] font-medium leading-10 tracking-tight">{{ title }}</h1>
+      <span v-if="props.mode === 'auth'" ref="addBtn">
+        <Button class="h-[34px] gap-1.5 rounded-[6px] px-3 text-sm" @click="openDialog">
+          <PlusIcon class="size-4" />
+          新增节点
+        </Button>
+      </span>
+    </header>
+
+    <div class="rise-in mt-5 flex items-center gap-3" style="animation-delay: 50ms">
+      <div class="relative flex-1">
+        <SearchIcon class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <input
+          v-model="keyword"
+          class="h-[34px] w-full rounded-[6px] border bg-background pl-9 pr-3 text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
+          placeholder="节点 / 标识 / 地址"
+        />
+      </div>
+      <span v-if="keyword.trim()" class="text-xs text-muted-foreground">{{ filtered.length }} 个匹配</span>
+      <Button variant="ghost" size="icon-sm" title="刷新" :disabled="loading" @click="load()">
+        <RefreshCwIcon class="size-4" :class="loading ? 'animate-spin' : ''" />
+      </Button>
+      <Button variant="ghost" size="icon-sm" title="列设置">
+        <SlidersHorizontalIcon class="size-4" />
+      </Button>
+    </div>
+
+    <p v-if="error" class="mt-4 flex items-start gap-2 rounded-[10px] border p-3 text-sm text-muted-foreground">
+      <CircleAlertIcon class="mt-0.5 size-4 shrink-0" />
+      <span>{{ error }}</span>
+    </p>
+
+    <div class="rise-in mt-4 overflow-hidden rounded-[10px] border bg-card" style="animation-delay: 100ms">
+      <Table>
+        <TableHeader>
+          <TableRow class="hover:bg-transparent">
+            <TableHead class="h-[50px] bg-muted/40 px-6 text-xs font-medium text-muted-foreground">节点</TableHead>
+            <TableHead class="h-[50px] bg-muted/40 px-5 text-xs font-medium text-muted-foreground">状态</TableHead>
+            <template v-if="props.mode === 'list'">
+              <TableHead class="h-[50px] bg-muted/40 px-5 text-xs font-medium text-muted-foreground">连接方式</TableHead>
+              <TableHead class="h-[50px] bg-muted/40 px-5 text-right text-xs font-medium text-muted-foreground">请求数</TableHead>
+              <TableHead class="h-[50px] bg-muted/40 px-5 text-right text-xs font-medium text-muted-foreground">成功率</TableHead>
+              <TableHead class="h-[50px] bg-muted/40 px-5 text-right text-xs font-medium text-muted-foreground">P95 延迟</TableHead>
+              <TableHead class="h-[50px] bg-muted/40 px-6 text-right text-xs font-medium text-muted-foreground">平均延迟</TableHead>
+            </template>
+            <template v-else>
+              <TableHead class="h-[50px] bg-muted/40 px-5 text-xs font-medium text-muted-foreground">上报方式</TableHead>
+              <TableHead class="h-[50px] bg-muted/40 px-5 text-xs font-medium text-muted-foreground">API Token</TableHead>
+              <TableHead class="h-[50px] bg-muted/40 px-5 text-xs font-medium text-muted-foreground">WS Key</TableHead>
+              <TableHead class="h-[50px] bg-muted/40 px-6 text-xs font-medium text-muted-foreground">最后活动</TableHead>
+            </template>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow v-for="n in filtered" :key="n.id">
+            <TableCell class="px-6 py-3">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-medium">{{ n.label }}</span>
+                <Badge variant="outline" class="rounded-full px-1.5 py-0 text-[10px] font-normal">{{ n.stack }}</Badge>
+                <Badge v-if="n.location" variant="outline" class="rounded-full border-foreground/30 px-1.5 py-0 text-[10px] font-normal text-foreground">Location</Badge>
+              </div>
+              <div class="mt-0.5 truncate font-mono text-xs text-muted-foreground">{{ n.id }} · {{ n.url || 'WS 长连接' }}</div>
+            </TableCell>
+
+            <TableCell class="px-5 py-3">
+              <span class="inline-flex items-center gap-1.5 text-xs" :class="statusOf(n.status).text">
+                <span class="relative flex size-1.5 shrink-0">
+                  <span
+                    v-if="n.status === 'online'"
+                    class="absolute inline-flex size-full animate-ping rounded-full opacity-60"
+                    :class="statusOf(n.status).dot"
+                  />
+                  <span class="relative inline-flex size-1.5 rounded-full" :class="statusOf(n.status).dot" />
+                </span>
+                {{ statusOf(n.status).label }}
+              </span>
+            </TableCell>
+
+            <template v-if="props.mode === 'list'">
+              <TableCell class="px-5 py-3 text-xs">
+                <div class="flex items-center gap-1.5">
+                  <Badge variant="outline" class="rounded-full px-1.5 py-0 text-[10px] font-normal">HTTP</Badge>
+                  <Badge v-if="n.ws" variant="outline" class="rounded-full px-1.5 py-0 text-[10px] font-normal">WS</Badge>
+                </div>
+              </TableCell>
+              <TableCell class="px-5 py-3 text-right text-sm tabular-nums">{{ formatNumber(n.total) }}</TableCell>
+              <TableCell class="px-5 py-3 text-right text-sm tabular-nums">{{ n.total > 0 ? n.successRate.toFixed(1) + '%' : '—' }}</TableCell>
+              <TableCell class="px-5 py-3 text-right text-sm tabular-nums">{{ n.p95Ms > 0 ? n.p95Ms + ' ms' : '—' }}</TableCell>
+              <TableCell class="px-6 py-3 text-right text-sm tabular-nums">{{ n.avgMs > 0 ? n.avgMs + ' ms' : '—' }}</TableCell>
+            </template>
+
+            <template v-else>
+              <TableCell class="px-5 py-3 text-xs text-muted-foreground">{{ n.ws ? (n.url ? 'WS 长连接 + HTTP' : '仅 WS 长连接') : 'HTTP 轮询' }}</TableCell>
+              <TableCell class="px-5 py-3">
+                <span class="inline-flex items-center gap-1.5 text-xs" :class="n.hasApiToken ? 'text-foreground' : 'text-muted-foreground'">
+                  <span class="size-1.5 rounded-full" :class="n.hasApiToken ? 'bg-chart-1' : 'bg-muted-foreground/40'"></span>
+                  {{ n.hasApiToken ? '已配置' : '未配置' }}
+                </span>
+              </TableCell>
+              <TableCell class="px-5 py-3">
+                <span class="inline-flex items-center gap-1.5 text-xs" :class="n.hasWsKey ? 'text-foreground' : 'text-muted-foreground'">
+                  <span class="size-1.5 rounded-full" :class="n.hasWsKey ? 'bg-chart-1' : 'bg-muted-foreground/40'"></span>
+                  {{ n.hasWsKey ? '已配置' : '未配置' }}
+                </span>
+              </TableCell>
+              <TableCell class="px-6 py-3 text-xs text-muted-foreground">{{ seenAgo(n.lastSeen) || '—' }}</TableCell>
+            </template>
+          </TableRow>
+
+          <TableEmpty v-if="!filtered.length" :colspan="props.mode === 'list' ? 7 : 6">
+            {{ keyword ? '没有匹配的节点' : props.mode === 'auth' ? '还没有节点，点右上角「新增节点」接入第一个上游' : '还没有节点' }}
+          </TableEmpty>
+        </TableBody>
+      </Table>
+    </div>
+
+    <Dialog v-model:open="open">
+      <DialogContent class="node-dialog gap-0 p-0 sm:max-w-[560px]">
+        <DialogHeader class="px-6 pb-4 pt-6">
+          <DialogTitle class="text-[18px] leading-6">{{ selectedPending ? '接入 WS 节点' : '新增节点' }}</DialogTitle>
+          <DialogDescription>
+            {{ selectedPending
+              ? '标识与 WS Key 取自节点注册报文，确认后节点下次重连（约 30 秒内）即可上线。'
+              : '保存后立即进入转发池；Token 明文存放在数据库，可随时回查。' }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div class="divide-y border-y">
+          <div class="flex items-start gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 pt-2 text-sm">待接入</label>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <Select v-model="pendingId" :disabled="!pendingNodes.length">
+                  <SelectTrigger size="sm" class="h-[34px] min-w-0 flex-1 rounded-[6px] text-sm">
+                    <SelectValue :placeholder="pendingNodes.length ? '选择已连上 WS 的节点' : '暂无待接入节点'" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="p in pendingNodes" :key="p.nodeId" :value="p.nodeId">
+                      {{ p.nodeId }} · {{ p.version || '版本未知' }} · {{ ago(p.lastSeen) }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button variant="ghost" size="icon-sm" title="刷新待接入列表" :disabled="pendingLoading" @click="loadPending">
+                  <RefreshCwIcon class="size-4" :class="pendingLoading ? 'animate-spin' : ''" />
+                </Button>
+              </div>
+              <p v-if="selectedPending" class="mt-1 text-[11px] text-muted-foreground">
+                来自 {{ selectedPending.remote }}，已尝试注册 {{ selectedPending.attempts }} 次；
+                {{ selectedPending.key ? 'WS Key 已自动填入。' : '该节点注册时未带 key，将按开放节点接入。' }}
+              </p>
+              <p v-else class="mt-1 text-[11px] text-muted-foreground">
+                节点连上 WS 但还没接入时会出现在这里；选中后自动填好标识与 WS Key，也可以不选直接手动填。
+              </p>
+            </div>
+          </div>
+          <div class="flex items-start gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 pt-2 text-sm">节点名称</label>
+            <div class="min-w-0 flex-1">
+              <input
+                v-model="form.label"
+                class="h-[34px] w-full rounded-[6px] border bg-background px-3 text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
+                placeholder="香港中转 01"
+              />
+            </div>
+          </div>
+
+          <div class="flex items-start gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 pt-2 text-sm">节点标识</label>
+            <div class="min-w-0 flex-1">
+              <input
+                v-model="form.id"
+                :readonly="!!selectedPending"
+                class="h-[34px] w-full rounded-[6px] border bg-background px-3 font-mono text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
+                :class="selectedPending ? 'bg-muted/50 text-muted-foreground' : ''"
+                placeholder="hk-01"
+              />
+              <p class="mt-1 text-[11px] text-muted-foreground">
+                {{ selectedPending ? '取自节点注册报文，必须一致才能注册成功' : '唯一标识，上报归属与路由都按它匹配' }}
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-start gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 pt-2 text-sm">上游地址</label>
+            <div class="min-w-0 flex-1">
+              <input
+                v-model="form.url"
+                class="h-[34px] w-full rounded-[6px] border bg-background px-3 font-mono text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
+                :placeholder="form.ws ? '留空则只走 WS 长连接' : 'http://10.0.0.2:9000'"
+              />
+            </div>
+          </div>
+
+          <div class="flex items-center gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 text-sm">协议栈</label>
+            <div class="min-w-0 flex-1">
+              <Select v-model="form.stack">
+                <SelectTrigger size="sm" class="h-[34px] w-full rounded-[6px] text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="s in STACKS" :key="s.value" :value="s.value">{{ s.label }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div class="flex items-start gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 pt-2 text-sm">归属地</label>
+            <div class="min-w-0 flex-1">
+              <Button
+                type="button"
+                :variant="form.location ? 'default' : 'outline'"
+                class="h-[34px] gap-1.5 rounded-[6px] px-3 text-sm"
+                :aria-pressed="form.location"
+                @click="form.location = !form.location"
+              >
+                <CheckIcon v-if="form.location" class="size-3.5" />
+                <MapPinIcon v-else class="size-3.5" />
+                {{ form.location ? '已启用归属地查询' : '启用归属地查询' }}
+              </Button>
+              <p class="mt-1 text-[11px] text-muted-foreground">
+                可选项，和拨测并存：开启后该节点同时承接 location / asn 查询，拨测与转发照常。
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 text-sm">上报方式</label>
+            <div class="flex min-w-0 flex-1 items-center gap-2.5">
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="form.ws"
+                class="relative h-5 w-9 shrink-0 rounded-full transition-colors"
+                :class="form.ws ? 'bg-primary' : 'bg-muted'"
+                @click="form.ws = !form.ws"
+              >
+                <span
+                  class="absolute left-0.5 top-0.5 size-4 rounded-full bg-background shadow-sm transition-transform duration-150"
+                  :class="form.ws ? 'translate-x-4' : 'translate-x-0'"
+                />
+              </button>
+              <span class="text-sm">WS 长连接</span>
+              <span class="text-xs text-muted-foreground">{{ form.ws ? '上报与转发走长连接，地址可留空' : '纯 HTTP 上报，地址必填' }}</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 text-sm">API Token</label>
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <input
+                v-model="form.apiToken"
+                class="h-[34px] min-w-0 flex-1 rounded-[6px] border bg-background px-3 font-mono text-xs outline-none placeholder:text-muted-foreground focus:border-foreground/30"
+                placeholder="上报接口的 Bearer"
+              />
+              <Button variant="ghost" size="icon-sm" title="重新生成" @click.prevent="form.apiToken = randomKey('rt')">
+                <SparklesIcon class="size-4" />
+              </Button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-5 px-6 py-3">
+            <label class="w-[72px] shrink-0 text-sm">WS Key</label>
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <input
+                v-model="form.wsKey"
+                :readonly="!!selectedPending"
+                class="h-[34px] min-w-0 flex-1 rounded-[6px] border bg-background px-3 font-mono text-xs outline-none placeholder:text-muted-foreground focus:border-foreground/30"
+                :class="selectedPending ? 'bg-muted/50 text-muted-foreground' : ''"
+                placeholder="WS 注册校验"
+              />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="重新生成"
+                :disabled="!!selectedPending"
+                @click.prevent="form.wsKey = randomKey('wk')"
+              >
+                <SparklesIcon class="size-4" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter class="items-center gap-3 px-6 py-4">
+          <p v-if="formError" class="mr-auto flex items-center gap-1.5 text-xs text-destructive">
+            <CircleAlertIcon class="size-3.5" />
+            {{ formError }}
+          </p>
+          <Button variant="outline" class="h-[34px] rounded-[6px] px-3" :disabled="saving" @click="open = false">
+            取消
+          </Button>
+          <Button class="h-[34px] rounded-[6px] px-3" :disabled="saving" @click="submit">
+            {{ saving ? '保存中…' : selectedPending ? '确认接入' : '新增节点' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>
+</template>

@@ -33,3 +33,8 @@ tmp-smoke/
 .agents/
 .zcode/
 skills-lock.json
+
+# middleware-plus 构建与运行产物
+*.exe.bak
+middleware-plus/data/
+middleware-plus/frontend/dist/

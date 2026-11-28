@@ -10,12 +10,12 @@ Lemon IPW（柠檬味 ipw.cn 替代品）是一个开源的分布式站点测试
 
 ## 功能
 
-- IP 地址查询（IPv4/IPv6，集成 ip2region、qqwry、MaxMind、GeoCN、DbIP 等多数据源）
-- ASN 自治系统查询（MaxMind、DbIP，集成 WHOIS 解析）
+- IP 地址查询（IPv4/IPv6，集成 LemonDB、ip2region、qqwry、IP2Location、MaxMind、GeoCN、DbIP、Bilibili 共 12 个数据源）
+- ASN 自治系统查询（LemonDB、IP2Location、MaxMind、DbIP 共 4 套库，集成 WHOIS 解析）
 - 网站检测（HTTP 状态码、响应时间）
 - SSL 证书检查（有效期、颁发机构）
 - DNS 解析（A/AAAA/CNAME/MX/TXT/NS/SRV/PTR/CAA 等，多节点并发）
-- DNSSEC 验证（DNSKEY、RRSIG、DS 链式信任）
+- DNSSEC 验证（查 DNSKEY、用 RRSIG 验签、检查 DS 记录是否存在）
 - Whois 查询
 - TCPing（IPv4/IPv6 双栈）
 - 网站测速
@@ -30,7 +30,7 @@ Lemon IPW（柠檬味 ipw.cn 替代品）是一个开源的分布式站点测试
 
 - 前端（Nuxt 4 SSR）负责数据可视化与接口调用
 - 后端（Go）提供全部检测 API，可在任意地区部署测试节点，是分布式查询的核心
-- 独立中间件（middleware-go）使用Fiber技术栈 负责请求转发和 Key 注入
+- 独立中间件（middleware-go，Fiber 技术栈）负责请求转发和 Key 注入
 
 后端支持二进制、Docker 自托管，以及仓库中提供的 EdgeOne Go 边缘函数和对应的 Vercel 部署入口。AWS Lambda、阿里云函数计算目前没有对应的实现或部署配置。
 

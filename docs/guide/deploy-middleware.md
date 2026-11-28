@@ -17,28 +17,33 @@
 
 ## 方案一：Docker
 
-`middleware-go/` 目录提供 `Dockerfile`（多阶段构建，产物基于 Alpine，支持多架构）：
+**用环境变量配置**（最省事）：
 
 ```bash
-cd middleware-go
-docker build -t middleware-go .
-docker run -d -p 8091:8091 \
+docker run -d --restart unless-stopped -p 8091:8091 \
+  -e API_KEYS='{"cn-jiangsu":"your-key"}' \
+  -e RATE_LIMIT=120 \
+  ghcr.io/nomdn/ipw-cn/lemon-ipw-middleware:1.2.3
+```
+
+把 `1.2.3` 换成要用的版本号。`API_KEYS` / `WS_KEYS` 传 JSON 字符串，其他变量见 [配置说明](/guide/config)。
+
+**用 setting.json 配置**：
+
+```bash
+cp setting.json.example setting.json
+docker run -d --restart unless-stopped -p 8091:8091 \
   -v $(pwd)/setting.json:/home/appuser/setting.json \
-  middleware-go
+  ghcr.io/nomdn/ipw-cn/lemon-ipw-middleware:1.2.3
 ```
 
-> 配置挂载注意：容器工作目录是 `/home/appuser`（非 root 用户运行），`setting.json` 要挂到这个路径下。
+必须挂在 `/home/appuser`（容器内工作目录）。两种方式可以混用，环境变量优先。
 
-**多架构**：Dockerfile 已适配 buildx 交叉编译，本机构建其他架构：
+配置写在 `setting.json` 里（`api-base-url` / `ip-location-api` / `api-keys` / `ws-keys` / `cors` / `trusted-proxies` / `rate-limit` / `remote-config-url`）。注意：
 
-```bash
-cd middleware-go
-docker buildx build --platform linux/arm64 -t middleware-go:arm64 --load .
-```
-
-打 `v*` 版本标签发版时，CI 会自动构建 `linux/amd64` / `linux/arm64` / `linux/arm/v7` 三架构镜像（amd64 原生构建，arm64/armv7 在 GitHub 原生 ARM 实例上交叉构建，无 QEMU），推送 GHCR（`ghcr.io/<owner>/<repo>/lemon-ipw-middleware`；Docker Hub 推送在 workflow 中暂未启用，预留了注释可随时开启），Docker 按宿主机架构自动拉取对应变体。
-
-配置通过挂载 `setting.json` 提供（`api-base-url` / `ip-location-api` / `api-keys` / `ws-keys` / `cors` / `trusted-proxies` / `rate-limit` / `remote-config-url` 等；`rate-limit` 为单 IP 每分钟限流次数，默认 120，0 表示不限流，可用环境变量 `RATE_LIMIT` 覆盖；`remote-config-url` 为远端配置地址，可用环境变量 `REMOTE_CONFIG_URL` 覆盖；**`api-keys` / `ws-keys` 为敏感凭据，不随远端配置覆盖**——`api-keys` 管 HTTP 转发鉴权，`ws-keys` 管 WS 注册校验，两者相互独立）。
+- `rate-limit` 是单 IP 每分钟限流次数，默认 120，`0` 表示不限；可用环境变量 `RATE_LIMIT` 覆盖
+- `remote-config-url` 是远端配置地址，可用环境变量 `REMOTE_CONFIG_URL` 覆盖
+- `api-keys` 管 HTTP 转发鉴权，`ws-keys` 管 WS 注册校验，两者相互独立，都是敏感凭据，**不会随远端配置覆盖**
 
 ## 方案二：二进制
 
@@ -74,7 +79,7 @@ middleware-go 内置 WS 服务端，后端节点可作为 **WS 客户端**连入
 ```json
 {
     "port": "8091",
-    "APIBaseURL": {
+    "api-base-url": {
         "DualStack": [ { "label": "上海 腾讯云 BGP", "id": "tencent-sh", "url": "", "ws": true } ],
         "IPv4": [],
         "IPv6": [ { "label": "河北 秦皇岛 联通", "id": "cn-hebei-qinhuangdao", "url": "https://cn-hebei-qinhuangdao.api-ipw.wsmdn.top/", "ws": true } ]
@@ -121,4 +126,4 @@ middleware-go 内置 WS 服务端，后端节点可作为 **WS 客户端**连入
 ### 说明
 
 - 注册阶段按节点 `ws-keys` 配置校验 key（配了 key 必须传对，否则 401 断开；未配置则开放，详见上文「注册 key 校验」）；拨测请求经 WS 转发时不携带 `Authorization` 头（后续由节点侧自行决定是否需要额外鉴权）
-- `ws:true` 且 WS 未启用（`WS_PORT=0`）时，自动回退原 HTTP 转发
+- `ws:true` 且 WS 未启用（`WS_PORT=0` 或端口绑定失败）时，**不回退** HTTP，直接返回 502 并提示 `Node <id> is WS-only but WS channel is disabled`。这样配置写错能立刻看出来，不会被空 URL 的转发掩盖成另一个 502

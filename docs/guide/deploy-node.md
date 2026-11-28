@@ -26,7 +26,7 @@ npx edgeone pages deploy -n ipw-cn -t $EDGEONE_API_TOKEN
 | --- | --- | --- |
 | `node-id` | `NODE_ID` | 上报身份（写入 `probe_results.origin`）；留空回退 hostname |
 | `report-url` | `REPORT_URL` | 收集中心基址；留空则不上报 |
-| `report-token` | `REPORT_TOKEN` | `/report` 鉴权，请求头 `Authorization: Bearer <token>`；收集中心未配 token 时可留空 |
+| `report-token` | `REPORT_TOKEN` | `/report` 鉴权，请求头 `Authorization: Bearer <token>`；收集中心未配 token 时可留空。属凭据，远端配置里的 `report-token` 会被忽略并打警告，只能走本地环境变量 |
 | `report-interval-seconds` | `REPORT_INTERVAL_SECONDS` | 上报间隔秒，缺省 15 |
 
 记账口径与主节点完全一致（节点是唯一记录者、`stats` 为增量累加、上报 at-most-once），报文格式见 [节点 API 与协议](/guide/node-api) 的「数据上报协议」一节。
@@ -48,44 +48,28 @@ npx edgeone pages deploy -n ipw-cn -t $EDGEONE_API_TOKEN
 
 ## 方案三：Docker
 
-`src/` 目录提供 `Dockerfile`（多阶段构建，产物基于 Alpine，支持多架构）：
+**用环境变量配置**（最省事）：
 
 ```bash
-cd src
-docker build -t lemon-ipw .
+docker run -d --restart unless-stopped -p 8080:8080 \
+  -e IPDB=false \
+  -e ACCESS_TOKEN=your-token \
+  ghcr.io/nomdn/ipw-cn/lemon-ipw:1.2.3
+```
+
+把 `1.2.3` 换成要用的版本号。其他变量见 [配置说明](/guide/config)。
+
+**用 setting.json 配置**：
+
+```bash
 docker run -d --restart unless-stopped -p 8080:8080 \
   -v $(pwd)/setting.json:/home/appuser/setting.json \
-  lemon-ipw
+  ghcr.io/nomdn/ipw-cn/lemon-ipw:1.2.3
 ```
 
-> `--restart unless-stopped`：主进程意外退出时 Docker 自动拉起容器；手动 `docker stop` 不会触发重启。
+文件从 `setting.json.example` 复制一份改；必须挂在 `/home/appuser`（容器内工作目录）。两种方式可以混用，环境变量优先。
 
-配置通过挂载 `setting.json` 提供（注意挂载到容器工作目录 `/home/appuser`），也可用环境变量覆盖（`PORTS` / `CORS` / `TRUSTED_PROXIES` / `ACCESS_TOKEN` 等）。
-
-> [!TIP]
-> 容器内 OTA 替换二进制意义有限（重建容器即回滚到镜像版本），如需彻底关闭可设 `NODE_OTA=false`；镜像**不含 IP 库数据**，首次启动若 `ipdb` 未关闭会现场拉取约 450MB 到容器可写层，轻量部署建议直接 `IPDB=false`。
-
-**多架构**：Dockerfile 已适配 buildx——构建阶段固定在构建机原生平台交叉编译（`TARGETOS`/`TARGETARCH`），目标架构无需 QEMU 模拟。本机为其他架构构建：
-
-```bash
-cd src
-docker buildx build --platform linux/arm64 -t lemon-ipw:arm64 --load .
-```
-
-打 `v*` 版本标签发版时，CI（`.github/workflows/docker.yml`）会自动构建 `linux/amd64` / `linux/arm64` / `linux/arm/v7` 三架构镜像（amd64 在 x64 实例上原生构建，arm64/armv7 在 GitHub 原生 ARM 实例 `ubuntu-24.04-arm` 上交叉构建，全程无 QEMU），推送 GHCR 与 Docker Hub：
-
-- GHCR：`ghcr.io/<owner>/<repo>/lemon-ipw`（自动）
-- Docker Hub：`docker.io/<namespace>/lemon-ipw`（**workflow 中暂未启用**——`.github/workflows/docker.yml` 已预留注释，取消注释并配置 `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` Secrets 即可开启）
-
-均带 `版本` 与 `major.minor` 标签。部署直接：
-
-```bash
-docker run -d -p 8080:8080 \
-  -v $(pwd)/setting.json:/home/appuser/setting.json \
-  ghcr.io/nomdn/ipw-cn/lemon-ipw:v1.2.3
-```
-
-Docker 会按宿主机架构自动拉取 manifest 中对应的镜像变体。
+镜像不含 IP 库，不设 `IPDB=false` 首次启动会下载约 450MB。容器里 OTA 意义不大（重建容器就回到镜像版本），建议加 `-e NODE_OTA=false`。
 
 ## 方案四：二进制
 
@@ -101,37 +85,39 @@ cd src && go build -o lemonipw .
 
 ## 方案五：一键安装（install.sh）
 
-仓库根目录提供 `install.sh` 一键安装脚本：自动检测架构 → 下载最新 release 二进制 → **交互式输入配置**（无需准备 setting.json，配置以环境变量注入）→ 生成 systemd 服务并守护进程。
+仓库根目录提供 `install.sh` 一键安装脚本。按顺序做：检测架构 → **交互式输入配置**（无需准备 setting.json，配置以环境变量注入）→ 你确认 → 下载最新 release 二进制 → 生成 systemd 服务并启动。默认装成系统级服务（需 root）；非 root 运行时脚本会问是否改用 `systemd --user`，确认后装成用户级服务。
 
 ```bash
-# 先下载脚本到本地（勿用 curl | bash 管道执行，避免下载中断导致语法解析错误）
+# 先下载脚本到本地（别用 curl | bash：脚本要交互提问，管道会把 stdin 占住，read 读不到你的输入）
 git clone https://github.com/nomdn/ipw-cn && cd ipw-cn   # 或
 curl -fsSL https://raw.githubusercontent.com/nomdn/ipw-cn/main/install.sh -o install.sh
 
-sudo bash install.sh
+sudo bash install.sh      # 系统级（推荐）
+bash install.sh           # 非 root：确认后走用户级服务
 ```
 
 **交互式配置项**（直接回车使用默认值）：
 
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
-| 安装目录 | `/opt/lemon-ipw` | 二进制与工作目录 |
+| 安装目录 | `/opt/lemon-ipw` | 二进制与工作目录；非 root 用户级安装默认是 `~/.local/share/lemon-ipw` |
 | 监听端口 | `8080` | `PORTS` |
 | 单栈模式 | 双栈 | `SINGLE_STACK`，`ipv4` / `ipv6` / 留空 |
 | access-token | 留空 | 留空 = 不启用鉴权 |
 | DNS 服务器 | 留空 | 主从逗号分隔（`119.28.28.28:53,223.5.5.5:53`）；留空 = 启动时自动探测系统 DNS |
-| DNSSEC 专用 DNS | 留空 | 留空 = 沿用 dns-server；都留空 = 自动探测系统 DNS |
-| IP 数据库 | `Y` | `IPDB`，首次启动下载约 450MB |
+| DNSSEC 专用 DNS | 留空 | 留空 = 用内置的 DNSSEC 解析器列表，不沿用 dns-server、也不探测系统 DNS；境内连不上这些境外解析器时手工填可达的 DNS |
+| IP 数据库 | `N`（默认关） | `IPDB`，输入 `y` 才开；开启后首次启动下载约 450MB |
 | CORS | 留空 | 逗号分隔允许来源 |
 | 远端配置地址 | 留空 | `REMOTE_CONFIG_URL` |
-| WS 通道接入 | `N` | 选 `y` 后继续输入 WS_URL / NODE_ID / NODE_KEY |
+| 节点 id | 回车自动生成 UUID | `NODE_ID`，也可以自己填；WS 注册和 HTTP 上报共用，这题在 WS 提问之前就问 |
+| WS 通道接入 | `N` | 选 `y` 后继续输入 WS_URL / NODE_KEY |
 | 其他环境变量 | 无 | 每行一个 `K=V`，空行结束。如需可信代理在此输入 `TRUSTED_PROXIES=<IP/CIDR 逗号分隔>`（配置后归属地接口只信任这些代理转发的 X-Forwarded-For，防伪造） |
 
 **WS 接入特殊规则**：
 
-- `WS_URL` 留空时自动使用默认值 `wss://middleware-1.api-ipw.wsmdn.top/ws`；填写自己的中间件地址时须为**完整路径**（含 `wss://` 前缀与 `/ws` 路径，如 `wss://host:8092/ws`），逗号分隔多个则**同时连接全部（多活）**
-- `NODE_ID` **强制自动生成 UUID**（无需输入，如 `4580ea9d-2a16-4b8e-8090-5f2e7f0a2229`），适合作为节点唯一标识
-- `NODE_KEY` **必填**：不加 key 禁止启用 WS（中间件 `ws-keys` 必须包含该节点，否则注册被拒 401）；安装完成后脚本会提示把 `"<NODE_ID>": "<NODE_KEY>"` 加入中间件 setting.json 的 `ws-keys`
+- `WS_URL` 留空 = 贡献节点给 LEMONIPW项目组的两条公共中间件：`wss://boce-api.api-ipw.wsmdn.top/ws,wss://middleware-1.api-ipw.wsmdn.top/ws`。自填要写完整地址（`ws://` 或 `wss://` 开头，带 `/ws` 路径，如 `wss://host:8092/ws`），逗号分隔多个会**同时连接全部（多活）**，每一条都要在对应中间件登记 key
+- `NODE_ID` 不强制自动生成：回车才生成 UUID（如 `4580ea9d-2a16-4b8e-8090-5f2e7f0a2229`），也可以自己填。这一项在问"是否接入 WS"之前就问了，不管开不开 WS 都会写进服务配置
+- `NODE_KEY` 留空会自动生成，不是必填。但中间件 `ws-keys` 里必须有这个节点，否则注册被拒 401。安装完成后脚本会提示把 `"<NODE_ID>": "<NODE_KEY>"` 加入每条连接对应中间件 setting.json 的 `ws-keys`
 
 **安装完成后自动生成并启动 systemd 服务**（`lemon-ipw.service`），配置以 `Environment="K=V"` 注入，无需 setting.json。常用管理命令：
 
@@ -141,7 +127,9 @@ journalctl -u lemon-ipw -f        # 日志
 sudo systemctl restart lemon-ipw  # 重启（改配置后）
 ```
 
-修改配置：`sudo systemctl edit --full lemon-ipw` 编辑环境变量，保存后 `sudo systemctl daemon-reload && sudo systemctl restart lemon-ipw` 生效。
+非 root 的用户级安装，运维命令都要带 `--user`：`systemctl --user status lemon-ipw`、`journalctl --user -u lemon-ipw -f`。
+
+修改配置：`sudo systemctl edit --full lemon-ipw` 编辑环境变量，保存后 `sudo systemctl daemon-reload && sudo systemctl restart lemon-ipw` 生效。用户级服务对应 `systemctl --user edit --full lemon-ipw`。
 
 > [!WARNING]
 > **版本兼容提醒**：v1.1.0 及更早的 release 二进制读的是旧环境变量名 `IPW_WS_URL` / `IPW_NODE_ID` / `IPW_NODE_KEY`（8-20 及之前构建）。install.sh 生成的 service 用的是新名 `WS_URL` / `NODE_ID` / `NODE_KEY`——**旧二进制 + 新 service 会因读不到配置而完全不启用 WS**（启动日志无任何 ws 输出）。升级到包含改名后的新 release 即可；急用可临时把 service 环境变量改回 `IPW_` 前缀。
@@ -201,9 +189,9 @@ NODE_KEY=<注册key，与中间件 ws-keys[节点id] 一致；节点未配置 ke
 | `url` | 直发下载地址（完全自定义） |
 | `sha256` | 可选，提供即强校验（hex64，兼容 `sha256:` 前缀） |
 
-**执行流程**：下载到与目标同分区的临时文件（保证 `rename` 原子）→ 体积下限 1MB（防错误页）→ sha256 校验 → **预检**（试运行新二进制 `-v`，确认架构匹配、可执行，在停机前拦下损坏文件）→ 当前二进制改名 `.old` → 新文件就位 → 重启。任一步失败都会回滚 `.old`。
+**执行流程**：下载到与目标同分区的临时文件（保证 `rename` 原子）→ 体积下限 1MB（防错误页）→ sha256 校验 → **预检**（试运行新二进制 `-v`，确认架构匹配、可执行，在停机前拦下损坏文件）→ 当前二进制改名 `.old` → 新文件就位 → 重启。替换阶段和 Windows 下的重启交接失败会回滚 `.old`；预检没过只会删掉临时文件（此时还没有 `.old`），Unix 上 `exec` 失败则直接退出、由外层进程守护拉起旧二进制。
 
-**进度回传**：经 WS `ota_result` 依次回报 `accepted` → `downloading` → `verifying` → `installing` → `restarting`，失败时带 `error`。重启后连接必然断开，**最终结果由收集中心以重连注册上报的新版本号判定**（15 分钟未观测到新版本即判超时失败）。
+**进度回传**：经 WS `ota_result` 依次回报 `accepted` → `downloading` → `verifying` → `installing` → `restarting`，失败时带 `error`。重启后连接必然断开，**最终结果由收集中心以重连注册上报的新版本号判定**。节点侧等待新进程就绪的窗口是 10 分钟（下载超时也在这个量级）；收集中心判定超时的时长由它自己配置，不在本仓库代码里。
 
 **并发与开关**：
 
@@ -214,8 +202,8 @@ NODE_KEY=<注册key，与中间件 ws-keys[节点id] 一致；节点未配置 ke
 手动更新（OTA 不可用时）：
 
 ```bash
-# Docker：拉取新镜像后重建容器
-docker pull lemon-ipw && docker stop lemon-ipw && docker run ... lemon-ipw
+# Docker：拉新版本镜像后重建容器（把标签换成要升级到的版本）
+docker pull ghcr.io/nomdn/ipw-cn/lemon-ipw:1.2.4 && docker stop lemon-ipw && docker run ... ghcr.io/nomdn/ipw-cn/lemon-ipw:1.2.4
 # systemd：替换二进制后重启服务
 systemctl restart lemon-ipw
 ```

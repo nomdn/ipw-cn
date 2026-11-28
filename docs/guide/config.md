@@ -19,8 +19,8 @@
 
 - `port`：监听端口
 - `dns-server`：DNS 解析服务器，支持**主从 failover**——逗号分隔多地址（如 `"119.28.28.28:53,223.5.5.5:53"`），第一个为主，主查询失败（超时/网络错误）自动切换下一个；每项支持 `ip:port`（UDP）或 `https://` URL（DoH）；**留空则启动时自动探测系统 DNS**（`IP:Port` 逗号分隔串）兜底
-- `dnssec-server`：**DNSSEC 专用** DNS 服务器（同样支持主从逗号分隔）；留空则沿用 `dns-server`；`dns-server` 与 `dnssec-server` **都留空时自动探测系统 DNS** 兜底
-- `block-private-ips`：SSRF 防护开关（拒绝出站连接内网/私有地址；探测目标命中私有网段时直接返回伪造结果，禁止跨跳重定向）
+- `dnssec-server`：**DNSSEC 专用** DNS 服务器（同样支持主从逗号分隔）；留空时走 webtest 内置的一组支持 DNSSEC 的解析器，而不是沿用 `dns-server`。注意 `dns-server` 留空会自动探测系统 DNS，`dnssec-server` 留空不会——系统/运营商 DNS 普遍不返回 RRSIG，补进来只会让验签一直失败
+- `block-private-ips`：SSRF 防护开关（拒绝出站连接内网/私有地址；探测目标命中私有网段时直接返回伪造结果；出站客户端逐跳校验重定向目标，最多 10 跳）
 - `single-stack`：单栈模式，`ipv4` / `ipv6` / 留空（双栈）。声明单栈的节点跳过另一栈的探测（直接返回 `Skipped due to SINGLE_STACK=...`），EdgeOne / Vercel 等 IPv4-only 环境建议设为 `ipv4`
 - `ipdb`：IP 数据库开关。**不配置时默认启用**（首次启动自动下载约 450MB，之后每 24h 更新）；仓库的 `setting.json.example` 里显式写为 `false`，即**示例配置是关闭状态**——关闭后不加载任何数据库，`/v1/location`、`/v1/asn` 路由不注册，适合只做网络拨测的轻量节点
 - `cors`：允许的请求来源（逗号分隔）
@@ -63,7 +63,7 @@
 
 | 动作 | HTTP | WS | 说明 |
 |------|------|----|------|
-| 读取 | `GET /v1/config` | `config` + `action=get` | 返回生效配置快照 + `secretKeys` + `restartRequiredKeys` |
+| 读取 | `GET /v1/config` | `config` + `action=get` | 返回生效配置快照 + `secretKeys` + `restartRequiredKeys` + `remoteProtectedKeys` |
 | 修改 | `PATCH /v1/config`（`?persist=1` 时写回本地 setting.json） | `config` + `action=patch` | 逐键应用，只改传入的键 |
 | 刷新远端 | `POST /v1/config/refresh` | `config` + `action=refresh` | 重新拉取 `remote-config-url` 并应用 |
 
@@ -88,6 +88,7 @@
 | 配置项 | 类型 | 说明 |
 |--------|------|------|
 | `siteUrl` | string | 站点对外地址 |
+| `assetOrigin` | string | 静态资产加速域（不带末尾斜杠），`_nuxt` 产物与 `public/` 资产都引用它；故障时可回退主域名 |
 | `siteName` | string | 站点名称（页面标题 / 描述 / 页脚品牌） |
 | `EnableInternalMiddleware` | boolean | 是否启用前端内置中间件（作为 `/middleware/*` 候选最后一位兜底），默认 `true` |
 | `rateLimitPerMinute` | number | 内置中间件单 IP 限流次数（次/分钟），默认 `120`，`0` 表示不限流 |
@@ -96,6 +97,7 @@
 | `ICP` / `GongAn` | string | 网站备案号（页脚展示） |
 | `noindex` | boolean | 全站是否禁止搜索引擎索引 |
 | `v4OnlyAPI` / `v6OnlyAPI` / `DualStackAPI` | string | IPv4 / IPv6 / 双栈 IP 查询接口 |
+| `screenshotAPI` | string | 网站截图服务地址（截图页主通道），默认 `https://image.thum.io`；失败时页面自动回退 mshots |
 | `APIBaseURL` | 节点池 | 拨测上游节点池（whois / ssl / detail / dns / dnssec / tcping / speed），含 `DualStack` / `IPv4` / `IPv6` 三栈 |
 | `IPLocationAPI` | 节点数组 | IP 归属地 / ASN 查询节点池（纯数组，无栈区分） |
 
@@ -104,6 +106,7 @@
 ```ts
 const config = {
     siteUrl: "https://your-domain.com/",        // 站点对外地址
+    assetOrigin: "https://static.example.com",  // 静态资产加速域（末尾不带斜杠）
     siteName: "你的站点名称",                     // 站点名称（页脚展示）
     // 是否启用前端内置中间件（本地转发，作为候选最后一位兜底）
     EnableInternalMiddleware: true,
@@ -124,6 +127,8 @@ const config = {
     v4OnlyAPI: "https://4.wsmdn.top",
     v6OnlyAPI: "https://6.wsmdn.top",
     DualStackAPI: "https://test.wsmdn.top",
+    // 网站截图服务（截图页主通道，失败自动回退 mshots）
+    screenshotAPI: "https://image.thum.io",
     // 拨测节点池（whois / ssl / detail / dns / dnssec / tcping / speed）
     // IPv4-only 节点只能放 IPv4 栈，IPv6-only 放 IPv6 栈，双栈放 DualStack
     APIBaseURL: {
@@ -186,23 +191,49 @@ APIBaseURL: {
 - 格式：JSON 字符串，例如 `NUXT_APIKEYS='{"cn-jiangsu":"your-key"}'`
 - 注入方式：转发请求头 `Authorization: Bearer <key>`
 
-也可以在 `nuxt.config.ts` 的 `runtimeConfig.apiKeys` 里直接写死（不推荐，密钥不应进仓库）。
+### 完整示例
 
-### 内置中间件数据上报（调一次上报一次）
+假设后端节点 `cn2-sichuan` 配了 `access-token`（环境变量 `ACCESS_TOKEN`），前端要能转发到它，按下面三步来。
 
-内置中间件可作为数据上报入口：每转发一次请求，向收集中心（ipw-boce 中间件）`POST /report` 上报一次统计与拨测明细。**配置全部经环境变量注入**（敏感项不进仓库）：
+**第一步：给前端注入 key**
 
-| 环境变量 | 说明 |
-|------|------|
-| `NUXT_BOCE_REPORT_URL` | 收集中心基址（如 `https://collector.example.com`）；**留空 = 不上报**（此时转发也不带标记头，由节点兜底记账） |
-| `NUXT_BOCE_REPORT_TOKEN` | 收集中心 `/report` 鉴权 token（敏感，与收集中心 `report-token` 配置一致） |
-| `NUXT_BOCE_REPORT_INSTANCE` | 上报方标识（存收集库 `probe_results.origin`）；默认 `frontend-ssr` |
+本地开发写进 `frontend-ssr/.env`（这个文件已 gitignore）：
 
-行为约定：
+```bash
+NUXT_APIKEYS='{"cn2-sichuan":"your-key","lntl-cn-hk-kowloon":"another-key"}'
+```
 
-- 配置了上报后，内置中间件转发请求会带 `X-Boce-Reporter` 标记头——后端节点据此跳过这些请求的统计（防双算，见后端节点"数据上报"一节）
-- 上报为 fire-and-forget：失败静默丢弃、不重试（统计是增量累加语义，重试会双算），不影响转发响应
-- 上报失败不影响主链路；超时 5 秒
+线上在 Vercel / EdgeOne / Cloudflare 的环境变量里加同名的一项，值照抄。JSON 的键是 `frontend-ssr/config/index.ts` 里节点池的 `id`，值是那个节点的 `access-token`——两边必须一致，否则节点会返回 401。
+
+**第二步：发请求**
+
+```bash
+curl 'http://127.0.0.1:3000/middleware/cn2-sichuan/detail/example.com'
+```
+
+路径格式是 `/middleware/<节点id>/<接口类型>/<目标>`。内置中间件查到 `cn2-sichuan` 对应的 key，转发给节点时自动带上请求头：
+
+```http
+GET https://cn2-sichuan.api-ipw.wsmdn.top/v1/detail/example.com
+Authorization: Bearer your-key
+```
+
+目标是完整 URL 时要先编码，例如查 `https://example.com` 要写成 `https%3A%2F%2Fexample.com`（前端的 `encodeTargetPath()` 做的就是这件事）。
+
+**第三步：确认生效**
+
+- 前端日志出现 `[middleware debug] matched apiKey: FOUND (y...)` 说明查到了；出现 `NOT FOUND` 说明 `NUXT_APIKEYS` 没生效，或者 id 写错了
+- 后端节点没报 401、正常返回探测结果，说明 key 对上了
+
+> `NUXT_APIKEYS` 在进程启动时读取，改完要重启前端。另外 curl 不带 `Origin` / `Referer`，不会触发跨域拦截；从别的站点用浏览器直接调这个路径会被 403 挡掉，正常用法是页面自己发请求。
+
+也可以不设环境变量，直接在 `nuxt.config.ts` 的 `runtimeConfig.apiKeys` 里写死——不推荐，密钥会进仓库。
+
+### 内置中间件不上报数据
+
+内置中间件只负责转发和注入 key，不再计数、不再 `POST /report`。统计和拨测明细统一由下游后端节点上报（见 [节点 API · 数据上报](/guide/node-api)）。转发请求也不再携带 `X-Boce-Reporter` 标记头——这套防双算协议已经废除；如今收集中心主动调度的拨测由节点用 `X-Scheduler-Probe` 头识别并跳过计数。
+
+旧的 `NUXT_BOCE_REPORT_URL` / `NUXT_BOCE_REPORT_TOKEN` / `NUXT_BOCE_REPORT_INSTANCE` 三个环境变量已无对应代码，配置了也不起作用。
 
 ---
 
@@ -240,8 +271,8 @@ APIBaseURL: {
 - `ws-port`：WS 服务端口，默认 `8092`，`0` 表示关闭 WS 通道（也可用环境变量 `WS_PORT` 覆盖；优先级：远端配置 > 环境变量 > setting.json）
 - `remote-config-url`：远端配置地址，也可用环境变量 `REMOTE_CONFIG_URL`（环境变量优先）
 - `remote-ignore-config`：**不被远端配置覆盖的配置项列表**（数组），如 `["port", "rate-limit"]`；也可用环境变量 `REMOTE_IGNORE_CONFIG`（JSON 数组字符串，优先于 setting.json）
-- `api-keys`：用于向后端注入 `Authorization: Bearer <key>`，优先级：setting.json `api-keys` > 环境变量 `API_KEYS`（JSON 字符串）。**敏感凭据，强制忽略，不随远端配置覆盖**
-- `ws-keys`：WS 注册校验表（`节点id → key`）：节点经 WS 注册时，`register` 消息的 `key` 必须与 `ws-keys[节点id]` 一致，否则返回 401 并断开；优先级：setting.json `ws-keys` > 环境变量 `WS_KEYS`（JSON 字符串）。**敏感凭据，强制忽略，不随远端配置覆盖**。与 `api-keys` **相互独立**——`api-keys` 管 HTTP 转发鉴权，`ws-keys` 管 WS 注册校验，可分别配置不同 key（例如 WS 节点单独换 key 不影响 HTTP 转发）
+- `api-keys`：用于向后端注入 `Authorization: Bearer <key>`，优先级：环境变量 `API_KEYS`（JSON 字符串） > setting.json `api-keys`。**敏感凭据，强制忽略，不随远端配置覆盖**
+- `ws-keys`：WS 注册校验表（`节点id → key`）：节点经 WS 注册时，`register` 消息的 `key` 必须与 `ws-keys[节点id]` 一致，否则返回 401 并断开；优先级：环境变量 `WS_KEYS`（JSON 字符串） > setting.json `ws-keys`。**敏感凭据，强制忽略，不随远端配置覆盖**。与 `api-keys` **相互独立**——`api-keys` 管 HTTP 转发鉴权，`ws-keys` 管 WS 注册校验，可分别配置不同 key（例如 WS 节点单独换 key 不影响 HTTP 转发）
 - 节点池与前端 `config/index.ts` 结构一致：`APIBaseURL` 为拨测节点池（含 `DualStack` / `IPv4` / `IPv6` 三栈），`IPLocationAPI` 为 IP 归属地 / ASN 节点池（纯数组，无栈）；节点加 `"ws": true` 可让该节点走 WS 通道通信，详见 [中间件部署](/guide/deploy-middleware) 的「WS 通道」一节
 
 ### WS 通道配置一览
@@ -297,8 +328,8 @@ WS 通道涉及**中间件（服务端）**与**后端节点（客户端）**两
 
 - 在**进程启动时的配置加载阶段**一次性拉取
 - HTTP 超时 **10 秒**，仅接受 **200** 响应（404/5xx 视为失败）
-- 拉取或 JSON 解析失败：打印警告日志 `WARN failed to fetch remote config, fallback to local: ...`，**自动回退本地配置**，服务正常启动，不会崩溃
-- 拉取成功：启动日志打印 `remote config applied from <url>`
+- 拉取或 JSON 解析失败：打印警告日志 `Failed to fetch remote config, falling back to local config`（带 `url` 和 `error` 字段），**自动回退本地配置**，服务正常启动，不会崩溃
+- 拉取成功：启动日志打印 `Remote config applied`（带 `url`、`applied`、`unknown` 字段）。注意这只发生在启动时；后面手动刷新远端配置不会重复打这条日志，结果看接口应答
 - **启动时拉取一次，运行中可手动刷新**：进程启动的配置加载阶段拉取一次；此后不会自动轮询远端，但可经 `POST /v1/config/refresh`（或 WS `config` + `action=refresh`）**主动重新拉取并应用**，无需重启——收集中心控制台的「刷新远端」按钮即走这条路
 
 **示例一：后端**（主线，远端 JSON 放在 `https://example.com/ipw-config.json`）：
@@ -348,7 +379,7 @@ systemd 中同样用 `Environment="REMOTE_CONFIG_URL=..."` 配置。
 
 **如何验证生效**：
 
-- 启动日志出现 `remote config applied from <url>` 即拉取成功
+- 启动日志出现 `Remote config applied` 且有对应 `url` 字段即拉取成功
 - 用 `curl -i <远端URL>` 确认远端返回 `200` 且是合法 JSON
 - 实际操作验证：在远端把 `port` 改成另一个值，重启进程，观察监听端口是否变化
 

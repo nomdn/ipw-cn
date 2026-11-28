@@ -110,9 +110,100 @@ jobs:
                 path: ${{ matrix.app }}-*
                 if-no-files-found: error
 
+    # middleware-plus 控制台：发布「压缩包」而不是裸二进制——包内含二进制 + 前端 dist
+    # （console/）+ 配置示例。前端只构建一次，所有目标复用同一份 dist。
+    # 压缩包由 release 任务随其它产物一起附到 Release；本地起控制台仍需自备静态托管
+    # （见 docs/guide/deploy-middleware-plus.md），开箱即用请走 Docker 镜像。
+    build-plus:
+        needs: meta
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - os: linux
+                      targets: 'amd64 arm64 armv7 armv6 loong64'
+                      ext: ''
+                      archive: tar.gz
+                    - os: windows
+                      targets: 'amd64 arm64'
+                      ext: '.exe'
+                      archive: zip
+                    - os: darwin
+                      targets: 'amd64 arm64'
+                      ext: ''
+                      archive: tar.gz
+                    - os: freebsd
+                      targets: 'amd64 arm64'
+                      ext: ''
+                      archive: tar.gz
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v4
+
+            - name: Setup Go
+              uses: actions/setup-go@v5
+              with:
+                go-version: '1.26.6'
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
+              with:
+                version: 10
+
+            - name: Setup Node
+              uses: actions/setup-node@v4
+              with:
+                node-version: 22
+
+            - name: Build console frontend
+              working-directory: middleware-plus/frontend
+              run: |
+                pnpm install --frozen-lockfile
+                pnpm build
+
+            - name: Build and pack middleware-plus for ${{ matrix.os }}
+              working-directory: middleware-plus
+              env:
+                OS: ${{ matrix.os }}
+                TARGETS: ${{ matrix.targets }}
+                EXT: ${{ matrix.ext }}
+                ARCHIVE: ${{ matrix.archive }}
+                LDFLAGS: ${{ needs.meta.outputs.ldflags }}
+              run: |
+                set -euo pipefail
+                STAGE="$(mktemp -d)"
+                cp -r frontend/dist "$STAGE/console"
+                cp setting.json.example "$STAGE/"
+                for t in $TARGETS; do
+                  # armv7/armv6 是 GOARM 的写法，映射成 GOARCH=arm + GOARM
+                  case "$t" in
+                    armv7) GA=arm; GOARM=7 ;;
+                    armv6) GA=arm; GOARM=6 ;;
+                    *)     GA="$t"; GOARM='' ;;
+                  esac
+                  bin="middleware-plus-${OS}-${t}${EXT}"
+                  CGO_ENABLED=0 GOOS="$OS" GOARCH="$GA" ${GOARM:+GOARM=$GOARM} \
+                    go build -ldflags "$LDFLAGS" -o "$STAGE/$bin" .
+                  out="../middleware-plus-${OS}-${t}.${ARCHIVE}"
+                  if [ "$ARCHIVE" = zip ]; then
+                    (cd "$STAGE" && zip -q "../$(basename "$out")" *)
+                  else
+                    tar -czf "$out" -C "$STAGE" .
+                  fi
+                  rm "$STAGE/$bin"
+                done
+
+            - name: Upload middleware-plus-${{ matrix.os }}
+              uses: actions/upload-artifact@v4
+              with:
+                name: middleware-plus-${{ matrix.os }}
+                path: middleware-plus-*
+                if-no-files-found: error
+
     # 只在打 tag 时发 Release；workflow_dispatch 手动跑则只构建、可从 run 页面下载 artifact
     release:
-        needs: build
+        needs: [build, build-plus]
         if: github.ref_type == 'tag'
         runs-on: ubuntu-latest
         steps:
@@ -142,7 +233,7 @@ jobs:
                 body: |
                   ## 配置文件说明
 
-                  Release 附带两份配置文件（**.example** 后缀用于标识，需重命名后使用）：
+                  Release 附带配置文件（**.example** 后缀用于标识，需重命名后使用）：
 
                   | 发布文件 | 重命名为 | 放置位置 |
                   |----------|----------|----------|
@@ -156,5 +247,12 @@ jobs:
                   # 独立中间件
                   cp middleware.setting.json.example middleware-go/setting.json
                   ```
+
+                  ## 控制台（middleware-plus）
+
+                  `middleware-plus-<系统>-<架构>.tar.gz`（Windows 为 .zip）解压即用：
+                  内含 `middleware-plus` 二进制、控制台前端（`console/`）、配置示例。
+                  Docker 用户直接拉 `ghcr.io/nomdn/ipw-cn/lemon-ipw-middleware-plus`（自带前端和反代，开箱即用）。
+                  二进制部署步骤见 `docs/guide/deploy-middleware-plus.md`。
 
                 files: dist/*

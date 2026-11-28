@@ -184,8 +184,8 @@ export default defineEventHandler(async (event) => {
                 return { statusCode: 502, statusMessage: 'Backend unreachable' }
             })
         return data
-    }else if (apiType === 'tcping' || apiType === 'udping' || apiType === 'speed') {
-        // tcping/udping/speed 统一走 APIBaseURL 节点池（平铺三栈）
+    }else if (apiType === 'tcping' || apiType === 'speed') {
+        // tcping/speed 统一走 APIBaseURL 节点池（平铺三栈）
         const apiBaseUrls: Array<{ id: string, url: string ,label: string}> = [
             ...config.APIBaseURL.DualStack,
             ...config.APIBaseURL.IPv4,

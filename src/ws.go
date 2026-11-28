@@ -446,10 +446,11 @@ const (
 // 新增一类管理指令时在此追加，并保持取值稳定（中间件按字符串比对）。
 func nodeCapabilities() []string {
 	return []string{
-		"probe",  // 拨测（WS probe / HTTP 转发）
-		"report", // 统计与拨测明细上报
-		"config", // 运行时配置读写（/v1/config、WS config）
-		"ota",    // OTA 升级（WS ota / HTTP POST /v1/ota，见 ota.go）
+		"probe",   // 拨测（WS probe / HTTP 转发）
+		"report",  // 统计与拨测明细上报
+		"config",  // 运行时配置读写（/v1/config、WS config）
+		"ota",     // OTA 升级（WS ota / HTTP POST /v1/ota，见 ota.go）
+		"restart", // 仅重启进程不换二进制（WS restart / HTTP POST /v1/restart，见 restart_api.go）
 	}
 }
 
@@ -480,6 +481,10 @@ func wsClientOnce(ctx context.Context, url string) time.Duration {
 		"nodeId":       WS_NODE_ID,
 		"version":      VERSION,
 		"capabilities": nodeCapabilities(),
+		// uptime 让中间件能显示「节点进程已运行多久」，并据此判断 OTA/重启后是否真的换了新进程；
+		// startedAt 是绝对时刻，跨时区核对更直观。老中间件忽略这两个字段，无副作用。
+		"uptimeSeconds": processUptimeSeconds(),
+		"startedAt":     processStartedAt.Unix(),
 	}
 	if WS_NODE_KEY != "" {
 		reg["key"] = WS_NODE_KEY
@@ -551,6 +556,8 @@ func wsClientOnce(ctx context.Context, url string) time.Duration {
 			go wsHandleConfig(c, msg) // 远端配置管理：get / patch / refresh（见 config_api.go）
 		case "ota":
 			go wsHandleOTA(c, msg.Data) // 收集中心下发的 OTA 升级（见 ota.go）
+		case "restart":
+			go wsHandleRestart(c, msg.Data) // 收集中心下发的重启（见 restart_api.go）
 		case "ping":
 			wsSend(c, wsMsg{Type: "pong"})
 		case "status":

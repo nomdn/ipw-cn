@@ -7,6 +7,8 @@
 - 拨测**节点**自身的接口不在这里，见 [节点 API 与协议](/guide/node-api)。
 
 > 下文 `<collector>` 指收集中心实例的 origin，例如 `https://collector.example.com`。
+>
+> 收集中心（ipw-boce）是独立项目，源码不在本仓库，这里的接口清单按它的对外约定整理，不能拿本仓库的代码逐字核对。节点侧与它对接的部分见 [节点 API · 数据上报](/guide/node-api)。
 
 ## 端点一览
 

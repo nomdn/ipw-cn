@@ -1,27 +1,25 @@
 # 部署指南
 
-### 本章节将一步步指导您自部署柠檬味IPW
+## 三块组件，按需组合
 
-Lemon IPW 采用前后端分离架构，**后端节点、独立中间件、前端**三个组件可各自独立部署，并按需组合：
+Lemon IPW 是前后端分离的，分成**后端节点**、**独立中间件**、**前端**三块。三块可以分开部署，按需组合：
 
-| 组件 | 职责 | 部署方案 |
-|------|------|----------|
+| 组件 | 干什么 | 怎么部署 |
+|------|--------|----------|
 | [后端节点](/guide/deploy-node) | 提供全部检测 API | EdgeOne / Vercel / Docker / 二进制 |
-| [独立中间件](/guide/deploy-middleware) | 请求转发 + Key 注入 | Docker / 二进制 |
-| [前端](/guide/deploy-frontend) | 数据可视化与接口调用 | EdgeOne / Vercel / Cloudflare Workers / 直接运行 |
+| [独立中间件](/guide/deploy-middleware) | 转发请求、注入 Key | Docker / 二进制 |
+| [控制台（middleware-plus）](/guide/deploy-middleware-plus) | 可视化管理凭据、节点池、节点配置与升级 | Docker / 二进制 |
+| [前端](/guide/deploy-frontend) | 展示数据、发接口请求 | EdgeOne / Vercel / Cloudflare Workers / 直接运行 |
 
-组件之间通过 `/v1/*`（直连后端）与 `/middleware/*`（经中间件转发）两类接口通信，前端按节点列表轮询、失败自动重试下一个节点。
-
-## 快速开始
-
-想用最低成本部署一套功能完整的测试站，直接看 [快速入门](/guide/getting-started)：交互式一键部署（install.sh）→ systemd 守护。
+前端调接口走两条路：直接打 `/v1/*` 到后端，或者走 `/middleware/*` 由中间件转发。前端按节点列表挨个试，某个节点连不上就自动换下一个。
 
 ## CI/CD
 
-仓库内置 GitHub Actions 流水线，push 到 `main` 时按改动路径自动部署：
+仓库里有几条 GitHub Actions 流水线，触发方式各不相同：
 
-| 工作流 | 部署目标 |
-|--------|----------|
-| `frontend-ssr.yml` | SSR 前端 → Cloudflare Workers |
-| `edgeone-backend.yml` | `serverless/edgeone/` → EdgeOne Pages |
-| `build_and_release.yml` | 后端多平台构建与发布（Release 附带配置文件） |
+| 工作流 | 什么时候触发 | 部署到哪里 |
+|--------|------|----------|
+| `frontend-ssr.yml` | push 到 `main`（改了 `frontend-ssr/` 时），或手动 | 前端 → Cloudflare Workers |
+| `edgeone-backend.yml` | push 到 `main`，且改了 `serverless/edgeone/` | `serverless/edgeone/` → EdgeOne Pages |
+| `build_and_release.yml` | 打 `v*` 标签 | 后端 + 中间件 + 控制台多平台构建，发布 Release（控制台为含前端的压缩包） |
+| `docker.yml` | 打 `v*` 标签 | 多架构镜像推到 GHCR（含控制台全家桶镜像，自带前端和反代） |

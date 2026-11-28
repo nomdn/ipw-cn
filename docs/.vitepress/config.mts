@@ -72,7 +72,9 @@ export default defineConfig({
         text: '参考',
         items: [
           { text: '节点 API 与协议', link: '/guide/node-api' },
+          { text: '中间件 API', link: '/guide/middleware-api' },
           { text: '公开 API（/api/v1）', link: '/guide/public-api' },
+          { text: '本地自检', link: '/guide/self-check' },
         ],
       },
     ],

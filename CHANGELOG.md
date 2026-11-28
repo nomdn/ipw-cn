@@ -2,6 +2,22 @@
 
 本文件记录面向用户/运维的版本变更。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本（SemVer）。
 
+## [v4.4.0] - 2026-11-28
+
+> 新增控制台 middleware-plus：凭据、节点池、节点配置与升级全部可视化。Docker 镜像自带前端和反代，部署完打开就能用。
+
+### ✨ 新功能
+
+- **控制台（middleware-plus）**：可视化管理接入凭据与节点池、拨测仪表盘；节点配置支持单节点读写 `setting.json` 与批量下发（WS 长连接优先、HTTP 管理面兜底）；远端配置由控制台托管（脱敏落库、轮换 token、随下发注入 `remote-config-url`）；节点升级支持批量 OTA、批量重启与版本 / 在线时长 / 掉线次数观测，结果以节点重连上报为准
+- **节点池一键导出**：节点配置页把登记的节点（含明文 api-keys / ws-keys）导出为 middleware-go `setting.json` 片段，批量模式可按勾选节点导出
+- **节点重启能力**：节点侧新增 WS `type=restart` 与 `POST /v1/restart`，`/info` 与注册报文带上报版本、进程启动时刻与运行秒数
+- **构建目标**：打 `v*` 标签后 Release 附带 `middleware-plus-<系统>-<架构>` 压缩包（二进制 + 前端 + 配置示例，覆盖 linux / windows / darwin / freebsd）；Docker 镜像 `ghcr.io/nomdn/ipw-cn/lemon-ipw-middleware-plus`（amd64 / arm64 / armv7）自带控制台前端与源码编译的轻量 nginx，对外单端口，部署即用
+- **部署文档**：新增 `deploy-middleware-plus`（Docker / 二进制两条路线）、中间件 API、本地自检三篇，全部部署指南重写为可照抄执行的风格
+
+### 🐛 修复
+
+- **畸形 URL 可打挂中间件**：转发口对 `GET /v1/foo` 这类少于三段的路径取 `slug[1]` 越界 panic，Fiber 默认不 recover，一条请求就能让进程退出（反代侧表现为 502）。middleware-plus 与 middleware-go 同源同 bug，均已补长度守卫并挂 `recover` 兜底（panic 只回 500 不再带走进程）
+
 ## [v4.3.3] - 2026-11-28
 
 ### 🛠 修复

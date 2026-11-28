@@ -19,6 +19,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/limiter"
+	"github.com/gofiber/fiber/v3/middleware/recover"
 )
 
 // ==================== 全局变量 ====================
@@ -319,8 +320,10 @@ func middlewareHandler(c fiber.Ctx) error {
 	// 将路径参数转为数组
 	slug := strings.Split(slugString, "/")
 
-	// 验证 slug 数组的长度是否在允许范围内
-	if len(slug) == 0 {
+	// 路径至少三段：backendID / apiType / raw。少一段必须在进下标访问之前拦住——
+	// `GET /v1/foo`（只有一段）会让 slug[1] 越界 panic，而 Fiber 默认不 recover，
+	// 整个进程会被一个畸形 URL 直接打死（外部扫描器就能触发）。
+	if len(slug) < 3 {
 		return badRequest(c, "Invalid slug")
 	}
 
@@ -349,7 +352,7 @@ func middlewareHandler(c fiber.Ctx) error {
 	query := c.Queries()
 
 	// 请求级 query 透传给节点（过滤空值，等价 TS 版 URLSearchParams 过滤）：
-	// 两个分支都要用 —— tcping/udping/speed 的 port/count/version，以及 detail/ssl/dns/whois 的 dns/dns4/dns6。
+	// 两个分支都要用 —— tcping/speed 的 port/count/version，以及 detail/ssl/dns/whois 的 dns/dns4/dns6。
 	// HTTP 侧用 url.Values 重新编码后拼接（原样透传会被下一跳的 query 解析器重新切分），WS 侧以 map 形式进 RequestProbe。
 	queryString := url.Values{}
 	queryMap := make(map[string]string)
@@ -405,8 +408,8 @@ func middlewareHandler(c fiber.Ctx) error {
 		// 上游错误原样透传（状态码 + body），网络错误返回 502
 		return forwardUpstream(c, apiBaseUrl, apiBaseUrl+"v1/"+apiType+"/"+raw, authHeaders, queryString)
 
-	case "tcping", "udping", "speed":
-		// tcping/udping/speed 统一走 APIBaseURL 节点池
+	case "tcping", "speed":
+		// tcping/speed 统一走 APIBaseURL 节点池
 		apiBaseUrls := flattenStack(API_BASE_URLS)
 
 		node := findNode(apiBaseUrls, backendID)
@@ -768,6 +771,10 @@ func main() {
 	}
 	fiberApp = fiber.New(fiberConf)
 	app := fiberApp
+	// 兜底 recover：Fiber 默认不 recover，任何一个 handler 里的 panic 都会带走整个进程
+	// （对公网接口来说等于一个畸形请求就能把服务打挂）。这里统一转成 500，并把栈打进日志。
+	// 必须注册在所有路由之前，才拦得到后面所有 handler。
+	app.Use(recover.New())
 	// 单 IP 限流（fiber 内置中间件，默认按客户端 IP 计数）：次数由配置 rateLimit / 环境变量 RATE_LIMIT 决定（默认 120 次/分钟），
 	// 0 表示不限流。必须放在所有路由注册之前，fiber 中间件只对注册在其后的路由生效。
 	if RATE_LIMIT > 0 {

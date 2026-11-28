@@ -59,6 +59,23 @@ jobs:
             runner: ubuntu-24.04-arm
             platforms: linux/arm/v7
             platform_id: armv7
+          # middleware-plus 全家桶镜像（控制台前端 + 中间件 + 内置 nginx）。
+          # 镜像内前端/二进制由 Dockerfile 自己构建，nginx 在目标架构上源码编译，无 QEMU
+          - image: lemon-ipw-middleware-plus
+            context: middleware-plus
+            runner: ubuntu-latest
+            platforms: linux/amd64
+            platform_id: amd64
+          - image: lemon-ipw-middleware-plus
+            context: middleware-plus
+            runner: ubuntu-24.04-arm
+            platforms: linux/arm64
+            platform_id: arm64
+          - image: lemon-ipw-middleware-plus
+            context: middleware-plus
+            runner: ubuntu-24.04-arm
+            platforms: linux/arm/v7
+            platform_id: armv7
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -96,7 +113,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           platforms: ${{ matrix.platforms }}
-          # 只有 src/Dockerfile 声明了这三个 ARG；middleware-go 未声明，BuildKit 会静默忽略
+          # 只有 src/Dockerfile 与 middleware-plus/Dockerfile 声明了这三个 ARG；middleware-go 未声明，BuildKit 会静默忽略
           build-args: |
             VERSION=${{ env.VERSION }}
             COMMIT=${{ env.COMMIT }}
@@ -171,7 +188,7 @@ jobs:
             TAGS=("main")
           fi
 
-          for IMG in lemon-ipw lemon-ipw-middleware; do
+          for IMG in lemon-ipw lemon-ipw-middleware lemon-ipw-middleware-plus; do
             ARGS=()
             for TAG in "${TAGS[@]}"; do
               ARGS+=(-t "${GHCR_REPO}/${IMG}:${TAG}")

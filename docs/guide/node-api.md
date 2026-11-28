@@ -2,7 +2,7 @@
 
 后端节点（`src/`）对外暴露的全部接口与协议。配置项说明见 [配置文件](/guide/config)，部署方式见 [后端节点部署](/guide/deploy-node)。
 
-> 本文描述 `src/` 主节点。边缘函数版本（`serverless/edgeone/`）是**精简形态**：只有 `/v1/*` 探测端点与 `GET /`（仅返回 `{"status":"ok"}`，不回报版本与能力），没有 WS 通道、管理接口与 OTA；但同样支持 HTTP 数据上报，见下文「数据上报协议」。
+> 本文描述 `src/` 主节点。边缘函数版本（`serverless/edgeone/cloud-functions/`）是**精简形态**：只有 7 条 `/v1/*` 探测端点（detail / ssl / tcping / dns / whois / dnssec / speed）和 `GET /`（仅返回 `{"status":"ok"}`，不回报版本与能力），没有 IP 归属地 / ASN 接口，也没有 WS 通道、管理接口与 OTA；但同样支持 HTTP 数据上报，见下文「数据上报协议」。
 
 ## 鉴权总则
 
@@ -35,7 +35,7 @@ GET /info  → {"version":"v1.2.3","capabilities":["probe","report","config","ot
 
 ## 二、业务探测接口
 
-全部挂在 `/v1` 组下，共用 CORS + 可选 `tokenCheck` + 统计中间件（`nodeReportMiddleware`，见下文「数据上报」）。
+全部挂在 `/v1` 组下，共用 CORS + 可选 `tokenCheck` + 统计中间件（`nodeReportMiddleware`，见下文「数据上报」）。管理接口 `/v1/config`、`/v1/ota` 不挂统计中间件。
 
 | 方法 | 路径 | 参数 | 说明 |
 |------|------|------|------|
@@ -44,11 +44,11 @@ GET /info  → {"version":"v1.2.3","capabilities":["probe","report","config","ot
 | GET | `/v1/speed/:version/*url` | `version` = `v4` / `v6`，目标 URL | 下载测速 |
 | GET | `/v1/tcping/:ip` | `port`（默认 80）、`count`（默认 4，上限 20）、`version`（见下文「请求级参数」） | TCP 连通性与 RTT 统计 |
 | GET | `/v1/dns/:type/*domain` | `type` ∈ `a`/`aaaa`/`cname`/`mx`/`ns`/`ptr`/`srv`/`txt`/`caa` | DNS 记录查询（`dns-server` 支持主从 failover 与 DoH） |
-| GET | `/v1/dnssec/:domain` | 域名 | DNSSEC 链式验证（`dnssec-server`，留空沿用 `dns-server`） |
+| GET | `/v1/dnssec/:domain` | 域名 | DNSSEC 验证：查 DNSKEY、RRSIG 验签、DS 存在性检查（`dnssec-server` 留空时走内置 DNSSEC 友好解析器，不沿用 `dns-server`） |
 | GET | `/v1/whois/:domain` | 域名 | Whois 注册信息 |
 | GET | `/v1/location/:ip` | IP | 多源 IP 归属地聚合（见 [功能总览](/info/features)） |
 | GET | `/v1/location` | 无（取请求方 IP） | 查询访问者自身归属地；配置 `trusted-proxies` 后只信任这些代理转发的 `X-Forwarded-For` |
-| GET | `/v1/asn/:ip` | IP | ASN 查询（三套 ASN 库 + ASN Whois 解析） |
+| GET | `/v1/asn/:ip` | IP | ASN 查询（四套 ASN 库 + ASN Whois 解析） |
 
 **条件注册**：`/v1/location/*`、`/v1/asn/:ip` 仅在 `ipdb` 未关闭时注册——IP 库未加载时这些接口无意义。
 
@@ -62,7 +62,7 @@ GET /info  → {"version":"v1.2.3","capabilities":["probe","report","config","ot
 
 | 参数 | 取值 | 作用接口 | 说明 |
 |------|------|----------|------|
-| `dns` | 逗号分隔的 `ip:port` 或 `http(s)://` DoH URL | `detail` / `ssl` / `speed` / `tcping` / `whois` / `dns` | 本次探测改用指定 DNS 服务器，取代配置的 `dns-server` |
+| `dns` | 逗号分隔的 `ip:port` 或 `http(s)://` DoH URL | `detail` / `ssl` / `speed` / `tcping` / `dns` | 本次探测改用指定 DNS 服务器，取代配置的 `dns-server` |
 | `dns4` | 同上 | 同上 | 只覆盖 IPv4 族解析，**优先于 `dns`** |
 | `dns6` | 同上 | 同上 | 只覆盖 IPv6 族解析，**优先于 `dns`** |
 | `resolve` | 逗号分隔的 `域名:目标`，目标为 IP 或域名 | `detail` / `ssl` / `speed` / `tcping` | 强制改写某域名的解析结果（两栈通用） |
@@ -81,7 +81,7 @@ GET /info  → {"version":"v1.2.3","capabilities":["probe","report","config","ot
 
 - **取值与配置侧同一套校验**（`NormalizeServers`）：合法项为 `ip:port`（UDP）或 DoH URL，非法项被丢弃；**参数存在但所有项都非法时返回 `400`**，不静默忽略——避免「看起来指定了、实际按默认跑」。`resolve*` 同理：每组必须形如 `域名:目标`，目标为 IP 或形如域名（不含端口、空格），非法项丢弃、全非法返回 `400`。
 - **`version` 不越权单栈配置**：节点 `single-stack` 非空时一律以配置为准（单栈机指定另一栈也跑不起来）；仅当配置为空（双栈机）时 `version` 才生效。跳过文案借此区分来源：配置造成记 `SINGLE_STACK`，参数造成记 `version`。
-- **作用止于「域名 → IP」这一步**：`dns*` 只更换解析服务器、`resolve*` 只改写解析结果，都不改变探测目标与端口；`dnssec` / `location` / `asn` 三类接口不接受上述参数，`whois` / `dns` 只取 `dns*`、忽略 `resolve*`（`dns` 拨测问的就是真实解析，改写会自相矛盾）。
+- **作用止于「域名 → IP」这一步**：`dns*` 只更换解析服务器、`resolve*` 只改写解析结果，都不改变探测目标与端口。`dns` 接口只取 `dns*`、忽略 `resolve*`（它问的就是真实解析，改写会自相矛盾）；`dnssec` / `location` / `asn` / `whois` 四类接口这两组参数都不接受——whois 走系统解析器，连配置的 `dns-server` 也不用。
 - **SSRF 预检同源**：开启 `block-private-ips` 时，预检校验的是**拨号真正会连的地址**（即 `resolve*` 改写后的目标），不会拿原域名的解析结果去判定。`tcping` 没有独立的预检步骤，同一判断落在 `ResolveHostWith` 进入拨号之前，口径与上述一致。
 - **带覆盖时按独立缓存键缓存**：规范化后的参数会拼进缓存键（见「七、缓存与并发」），不同服务器/不同映射的结果各占一条，既不串味、也不牺牲命中率。
 
@@ -200,9 +200,9 @@ POST /v1/ota
 
 - 上报周期由 `report-interval-seconds` 控制（缺省 15s）。
 - `stats` 是**增量**，收集器按 `(分钟 × 节点 × apiType)` 累加；上报为 at-most-once（失败丢弃并记日志，不重试——重试会双算）。
-- 单次报文上限 500 条 stats / 500 条 probes / 4MB；超出或队列（缓冲 2048）打满时丢弃并计数。
-- **只上报第一方观测**：节点自己处理的请求才记账，不转播从别处收到的数据。
-- `minute` 是 unix 分钟桶（按节点时钟）；上报方传 `0` 表示"由收集器按自身时钟入桶"，收集端另有"不接受未来 1 小时以外"的漂移容忍。
+- 单次报文最多带 500 条 probes；超出或队列（缓冲 2048）打满时丢弃并计数。stats 目前没有条数上限，报文也没有 4MB 体积限制。
+- **只上报第一方观测**：节点自己处理的请求才记账，不转播从别处收到的数据。收集中心主动调度下发的拨测会带 `X-Scheduler-Probe` 头，节点见到这个头就跳过计数和上报，避免和收集中心重复记账。
+- `minute` 是 unix 分钟桶，节点按 UTC 时钟计算（`time.Now().UTC().Unix()/60`）；"传 0 由收集器入桶"是收集端的兜底口径，节点侧不会主动发 0。漂移容忍（不接受未来 1 小时以外）也在收集端，本仓库没有对应代码。
 - **部署形态差异**：`serverless/edgeone/` 版本不维持长连接（无 WS 客户端），只走 HTTP `POST /report` 一条通道，配置方式见 [后端节点部署](/guide/deploy-node) 的 EdgeOne 一节。
 
 ---

@@ -11,20 +11,22 @@
 | 网站测速 | `/v1/speed/:version/*url` | 出站下载 | 指定栈的下载速度测试 |
 | TCPing | `/v1/tcping/:ip` | TCP 拨号 | 端口连通性 + RTT 统计（次数可配） |
 | DNS 解析 | `/v1/dns/:type/*domain` | `dns-server` | 9 种记录类型；DNS 服务器支持主从 failover 与 DoH |
-| DNSSEC 验证 | `/v1/dnssec/:domain` | `dnssec-server` | DNSKEY / RRSIG / DS 链式信任校验 |
+| DNSSEC 验证 | `/v1/dnssec/:domain` | `dnssec-server` | 查 DNSKEY、用 RRSIG 验签、检查父区有没有 DS 记录（只查存在性，不做 DS digest 校验） |
 | Whois | `/v1/whois/:domain` | 上游 whois 服务器 | 域名注册商、注册/到期时间等 |
-| IP 归属地 | `/v1/location`、`/v1/location/:ip` | IP 数据库（10 源） | 多源聚合，含国家/省/市/ISP/经纬度/时区 |
-| ASN 查询 | `/v1/asn/:ip` | 3 套 ASN 库 + Whois | 自治系统号与所属组织 |
+| IP 归属地 | `/v1/location`、`/v1/location/:ip` | IP 数据库（12 源） | 多源聚合，含国家/省/市/ISP/经纬度/时区 |
+| ASN 查询 | `/v1/asn/:ip` | 4 套 ASN 库 + Whois | 自治系统号与所属组织 |
 
-**双栈**：除 IP 归属地/ASN 外的能力均按 IPv4 / IPv6 分别执行并同时返回（`single-stack` 可声明单栈节点以跳过另一栈）。
-**统计口径**：所有 `/v1/*` 请求经统计中间件计数，由节点按周期上报收集中心（见 [节点 API · 数据上报](/guide/node-api)）。
+**双栈**：`detail` / `ssl` / `speed` 会分别跑 IPv4 和 IPv6，两边结果一起返回（`single-stack` 可声明单栈节点，跳过另一栈）。`tcping` 也能按请求指定单栈。Whois、DNS、DNSSEC 只查一次，不分双栈；IP 归属地和 ASN 是按 IP 查，跟双栈无关。
+**统计口径**：业务探测接口（那 10 条 `/v1/detail`、`/v1/ssl` 等）走统计中间件计数，由节点按周期上报收集中心。管理接口 `/v1/config`、`/v1/ota` 不计数（见 [节点 API · 数据上报](/guide/node-api)）。
 
 ## IP 数据源
 
-`ipdb` 未关闭时启动加载，共 10 个源；任一本地文件缺失即从远端拉取全部数据库（首次约 450MB，之后每 24h + 随机抖动更新一次）。
+`ipdb` 未关闭时启动加载，共 12 个源。本地缺任意一个库，就在后台触发一次拉取（首次约 450MB，之后每 24h 加随机抖动更新一次）；拉取时本地已有的文件走 HTTP 条件请求，服务端返回 304 就跳过，不会重复下载。
 
 | 源 | 用途 | 形式 |
 |----|------|------|
+| LemonDB | 国家 / 省 / 市 / ISP | 本地 MMDB（`LEMON-LOCATION.mmdb`） |
+| LemonDB ASN | ASN / 组织 | 本地 MMDB（`LEMON-ASN.mmdb`） |
 | ip2region | 国家 / 省 / 市 / ISP | 本地 xdb（v4 + v6） |
 | IP2Location LITE DB11 | 国家 / 省 / 市 / ISP / 经纬度 / 时区 | 本地 BIN |
 | IP2Location LITE ASN | ASN | 本地 BIN |
@@ -34,18 +36,18 @@
 | DbIP City Lite | 国家 / 省 / 市 / 经纬度 | 本地 MMDB |
 | DbIP ASN Lite | ASN / 组织 | 本地 MMDB |
 | GeoCN | 中国行政区划码 + ISP + 类型 | 本地 MMDB + 行政区划表 |
-| Bilibili | 国家 / 省 / 市 / ISP / 经纬度 | **在线 API**，24h 缓存 |
+| Bilibili | 国家 / 省 / 市 / ISP / 经纬度 | **在线 API**，成功结果缓存 24h，失败结果只缓存 1 分钟 |
 
-- `/v1/location` 聚合全部 10 源（结果按源分组返回，便于交叉比对）；`/v1/asn` 只查三套 ASN 库并对 MaxMind ASN 做 Whois 解析。
-- `gh-proxy` 可给 GitHub 下载加代理前缀加速；GeoCN 走 jsDelivr CDN。
+- `/v1/location` 聚合全部 12 源（结果按源分组返回，便于交叉比对）；`/v1/asn` 只查四套 ASN 库（LemonDB ASN、IP2Location ASN、MaxMind ASN、DbIP ASN）并对 MaxMind ASN 做 Whois 解析。
+- `gh-proxy` 给 GitHub 下载加代理前缀加速；GeoCN 优先走 gh-proxy + GitHub raw，jsDelivr（含 fastly / gcore 镜像）只是兜底。
 - `ipdb=false` 时整体关闭：不加载数据库，`/v1/location`、`/v1/asn` 路由不注册，适合只做网络拨测的轻量节点。
 
 ## 可靠性设计
 
-- **结果缓存**：7 类缓存（6 个业务缓存 5 分钟 + Bilibili 24 小时），失败结果 30s 后即失效；每 10 分钟定时清扫过期条目。详见 [节点 API · 缓存与并发](/guide/node-api)。
-- **singleflight**：`detail` / `ssl` / `tcping` / `speed` 的并发同 key 请求合并为一次真实探测。
-- **SSRF 防护**（`block-private-ips`）：拒绝出站连接私有/内网地址，探测目标命中私有网段时直接返回伪造结果，禁止跨跳重定向；`trusted-proxies` 控制 `X-Forwarded-For` 信任范围，防止访客伪造来源 IP。
-- **DNS 兜底**：`dns-server` / `dnssec-server` 留空时自动探测系统 DNS，避免容器环境下解析不可用。
+- **结果缓存**：8 类。7 类业务缓存（`detail` / `ssl` / `speed` / `tcping` / `whois` / ASN Whois / `location`）成功结果存 30s、失败结果只存 5s；Bilibili 归属地单独缓存，成功 24h、失败 1 分钟。另有后台任务每 1 分钟清扫一次过期条目。详见 [节点 API · 缓存与并发](/guide/node-api)。
+- **singleflight**：`detail` / `ssl` / `tcping` / `speed` / `location` 的并发同 key 请求合并为一次真实探测（Bilibili 归属地另有自己的一套）。
+- **SSRF 防护**（`block-private-ips`）：拒绝出站连接私有/内网地址，探测目标命中私有网段时直接返回伪造结果；出站客户端逐跳校验重定向目标（scheme 白名单 + 私网 IP），最多 10 跳。`trusted-proxies` 控制 `X-Forwarded-For` 信任范围，防止访客伪造来源 IP。
+- **DNS 兜底**：`dns-server` 留空时自动探测系统 DNS；`dnssec-server` 留空不探测系统 DNS，而是走 webtest 内置的一组支持 DNSSEC 的解析器（系统/运营商 DNS 普遍不返回 RRSIG，补进来只会让验签一直失败）。
 
 ## 与收集中心 / 中间件的关系
 

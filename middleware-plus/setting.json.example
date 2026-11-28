@@ -1,0 +1,7 @@
+{
+    "port": "8091",
+    "ws-port": 8092,
+    "db-type": "sqlite",
+    "db-dsn": "",
+    "data-dir": "./data"
+}

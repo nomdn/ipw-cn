@@ -296,6 +296,16 @@ var (
 	BUILD_TIME           string
 )
 
+// processStartedAt 进程启动时刻，用于对外报「已运行多久」。
+// 中间件的节点升级页靠它区分「节点进程跑了多久」与「WS 连接建立了多久」，
+// 后者只能反映连接，重启/重连后归零，看不出节点是不是刚重启过。
+var processStartedAt = time.Now()
+
+// processUptimeSeconds 当前进程已运行的秒数。
+func processUptimeSeconds() int64 {
+	return int64(time.Since(processStartedAt).Seconds())
+}
+
 // 缓存存活时长（所有 sync.Map 缓存共用）：
 //   - 成功：30s —— 只用来吸收同一目标的并发重访与秒级重复点击，不追求长时间复用；
 //   - 失败：5s —— 让业务方重试时能尽快重新探测，而不是把一次网络抖动固化住。
@@ -1147,6 +1157,10 @@ func nodeInfoHandler(c fiber.Ctx) error {
 	return c.Status(http.StatusOK).JSON(fiber.Map{
 		"version":      VERSION,
 		"capabilities": nodeCapabilities(),
+		// uptime 供中间件的节点升级页展示；startedAt 是绝对时刻（unix 秒），
+		// 便于跨时区/跨机器核对节点到底什么时候重启过。
+		"uptimeSeconds": processUptimeSeconds(),
+		"startedAt":     processStartedAt.Unix(),
 	})
 }
 
@@ -1763,6 +1777,9 @@ func newFiberApp() *fiber.App {
 
 	// OTA 升级接口（POST /v1/ota）：收集中心 HTTP 回退通道，鉴权语义同 config（见 ota.go）
 	registerOTARoute(app)
+
+	// 重启接口（POST /v1/restart）：只重启进程不换二进制，鉴权语义同 config（见 restart_api.go）
+	registerRestartRoute(app)
 
 	app.Get("/", healchCheck)
 	// 节点信息（版本 + 能力清单）：与健康检查分开，免鉴权、不计入统计（见 nodeInfoHandler）

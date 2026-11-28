@@ -1,0 +1,70 @@
+package main
+
+// 后台新增节点：和向导第 3 步写同一张 nodes 表、走同一套校验，
+// 区别只在于这里是 JWT 保护的管理接口，写库后立刻重建转发池与 key 表。
+
+import (
+	"encoding/json"
+	"log"
+	"strings"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+// adminCreateNodeHandler POST /admin/nodes —— 新增一个上游节点。
+// 请求体与 /setup/node 一致：id / label / url / ws / stack / apiToken / wsKey。
+func adminCreateNodeHandler(c fiber.Ctx) error {
+	if appDB == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "database not configured"})
+	}
+
+	var req setupNodeReq
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
+	}
+
+	n := NodeRecord{
+		ID:       strings.TrimSpace(req.ID),
+		Label:    strings.TrimSpace(req.Label),
+		URL:      strings.TrimSpace(req.URL),
+		WS:       req.WS,
+		Stack:    strings.TrimSpace(req.Stack),
+		Location: req.Location,
+		APIToken: strings.TrimSpace(req.APIToken),
+		WSKey:    strings.TrimSpace(req.WSKey),
+	}
+	if err := normalizeNode(&n); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	if n.Label == "" {
+		n.Label = n.ID
+	}
+
+	// 新增语义：标识重复直接拒绝，避免覆盖掉已有节点的 token 与上报数据归属。
+	var exists int
+	if err := appDB.QueryRow(q(appDBDriver, `SELECT COUNT(1) FROM nodes WHERE id = ?`), n.ID).Scan(&exists); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	if exists > 0 {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "节点标识已存在：" + n.ID})
+	}
+
+	if err := saveNode(appDB, n); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	nodes, err := loadNodes(appDB)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	applyNodes(nodes)
+	log.Printf("[admin] node added: %s (%s, ws=%v, location=%v)", n.ID, n.URL, n.WS, n.Location)
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"ok": true,
+		"node": fiber.Map{
+			"id": n.ID, "label": n.Label, "url": n.URL,
+			"ws": n.WS, "stack": n.Stack, "location": n.Location,
+			"hasApiToken": n.APIToken != "", "hasWsKey": n.WSKey != "",
+		},
+	})
+}
