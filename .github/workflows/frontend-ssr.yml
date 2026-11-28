@@ -1,13 +1,11 @@
-name: (已停用自动部署) frontend-ssr → Cloudflare Workers
+name: frontend-ssr → Cloudflare Workers
 
-# 前端已迁移到 frontend-svelte（SvelteKit + shadcn-svelte，包管理器 bun），
-# 自动部署改由 .github/workflows/frontend-svelte.yml 负责。
-#
-# 这里**刻意去掉 push 触发**：两个 workflow 都部署同名 Worker（wrangler.jsonc 里的 "ipw-cn"），
-# 若继续按 push 触发，改 frontend-ssr 会把新前端的线上版本覆盖掉。
-# 保留 workflow_dispatch 只是为了万一还需要临时用旧站顶一下（手动触发）。
-# 新前端确认稳定后，这个文件可以直接删除。
+# push 到 main 且改了 frontend-ssr/** 时自动部署；也可在 Actions 页面手动触发。
 on:
+  push:
+    branches: ['main']
+    paths:
+      - 'frontend-ssr/**'
   workflow_dispatch:
 
 jobs:
@@ -39,9 +37,10 @@ jobs:
 
       # 部署成功后把 sitemap 全量提交给 IndexNow（Bing/Yandex/Seznam 等共用端点），
       # 新页面/新文档以天级收录代替等爬虫回访。
-      # key 是公开所有权凭证（对应 frontend-ssr/public/<key>.txt，IndexNow 靠抓取它验证）。
+      # key 存 GitHub secrets（NUXT_INDEXNOW_KEY），仓库不落任何 key；
+      # secrets 未配置时跳过该 step，不影响部署。
       - name: Submit sitemap to IndexNow
-        if: success()
+        if: success() && secrets.NUXT_INDEXNOW_KEY != ''
         run: |
           cd frontend-ssr
-          node scripts/indexnow-submit.mjs --site https://nipw.cn --key d49c90fb2fb160cdd2cd4b09532bc380
+          node scripts/indexnow-submit.mjs --site https://nipw.cn --key ${{ secrets.NUXT_INDEXNOW_KEY }}
