@@ -676,6 +676,8 @@ func main() {
 	admin.Get("/usage", adminUsageHandler)
 	admin.Get("/nodes", adminNodesHandler)
 	admin.Post("/nodes", adminCreateNodeHandler)
+	admin.Get("/nodes/:id", adminGetNodeHandler)
+	admin.Put("/nodes/:id", adminUpdateNodeHandler)
 	// 节点池导出：生成 middleware-go setting.json 可直接用的片段（含明文 key，务必留在 JWT 之后）
 	admin.Get("/node-pool/export", adminNodePoolExportHandler)
 	// 节点配置：把节点侧的 WS config 指令与 HTTP /v1/config 合成一套接口

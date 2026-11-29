@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { CheckIcon, CircleAlertIcon, MapPinIcon, PlusIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon } from '@lucide/vue'
 import { api } from '../api'
-import { useStats } from '../useStats'
+import { useStats, type NodeRow } from '../useStats'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -105,7 +105,10 @@ function seenAgo(ms: number) {
 
 const open = ref(false)
 const saving = ref(false)
+const formLoading = ref(false)
 const formError = ref('')
+// 空串 = 新增；非空 = 正在编辑该节点标识（标识本身不可改）
+const editing = ref('')
 const addBtn = ref<HTMLElement | null>(null)
 const origin = ref<{ x: number; y: number } | null>(null)
 
@@ -139,19 +142,56 @@ function randomKey(prefix: string) {
   return `${prefix}-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`
 }
 
-function openDialog() {
-  Object.assign(form, blankForm())
+function startDialog(trigger: HTMLElement | null) {
   formError.value = ''
+  // 记下按钮中心，弹窗挂载后据此算展开起点
+  const r = trigger?.getBoundingClientRect()
+  origin.value = r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
+  open.value = true
+}
+
+function openDialog() {
+  editing.value = ''
+  Object.assign(form, blankForm())
   pendingId.value = ''
   pendingNodes.value = []
   void loadPending()
   // 弹窗开着时每 5 秒刷一次：节点还在按 30 秒间隔重试注册，列表要能自己更新
   if (pendingTimer) clearInterval(pendingTimer)
   pendingTimer = setInterval(() => void loadPending(), 5000)
-  // 记下按钮中心，弹窗挂载后据此算展开起点
-  const r = addBtn.value?.getBoundingClientRect()
-  origin.value = r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
-  open.value = true
+  startDialog(addBtn.value)
+}
+
+// 编辑已有节点：先取回明文凭据填表，留空保存即清空该凭据。
+async function openEdit(node: NodeRow, trigger: HTMLElement) {
+  editing.value = node.id
+  Object.assign(form, blankForm())
+  formError.value = ''
+  pendingId.value = ''
+  pendingNodes.value = []
+  if (pendingTimer) {
+    clearInterval(pendingTimer)
+    pendingTimer = undefined
+  }
+  startDialog(trigger)
+  formLoading.value = true
+  try {
+    const d = await api<{
+      id: string; label: string; url: string; ws: boolean; stack: string; location: boolean
+      apiToken: string; wsKey: string
+    }>(`/admin/nodes/${encodeURIComponent(node.id)}`)
+    form.label = d.label
+    form.url = d.url
+    form.ws = d.ws
+    form.stack = d.stack
+    form.location = d.location
+    form.apiToken = d.apiToken
+    form.wsKey = d.wsKey
+  } catch (e: any) {
+    formError.value = e?.message || '读取节点失败'
+  } finally {
+    formLoading.value = false
+  }
 }
 
 // 弹窗从按钮处展开：先量按钮与弹窗中心的差，写成 CSS 变量，动画由 .node-dialog 自己跑。
@@ -189,21 +229,23 @@ async function submit() {
   }
   saving.value = true
   try {
-    await api('/admin/nodes', {
-      method: 'POST',
-      body: JSON.stringify({
-        id,
-        label: form.label.trim() || id,
-        url: form.url.trim(),
-        ws: form.ws,
-        stack: form.stack,
-        location: form.location,
-        apiToken: form.apiToken.trim(),
-        wsKey: form.wsKey.trim(),
-      }),
+    const body = JSON.stringify({
+      id,
+      label: form.label.trim() || id,
+      url: form.url.trim(),
+      ws: form.ws,
+      stack: form.stack,
+      location: form.location,
+      apiToken: form.apiToken.trim(),
+      wsKey: form.wsKey.trim(),
     })
-    // 接入成功后从待接入列表里摘掉，不用等节点下次重连才消失
-    pendingNodes.value = pendingNodes.value.filter((p) => p.nodeId !== id)
+    if (editing.value) {
+      await api(`/admin/nodes/${encodeURIComponent(editing.value)}`, { method: 'PUT', body })
+    } else {
+      await api('/admin/nodes', { method: 'POST', body })
+      // 接入成功后从待接入列表里摘掉，不用等节点下次重连才消失
+      pendingNodes.value = pendingNodes.value.filter((p) => p.nodeId !== id)
+    }
     open.value = false
     await load()
   } catch (e: any) {
@@ -267,6 +309,7 @@ async function submit() {
               <TableHead class="h-[50px] bg-muted/40 px-5 text-xs font-medium text-muted-foreground">API Token</TableHead>
               <TableHead class="h-[50px] bg-muted/40 px-5 text-xs font-medium text-muted-foreground">WS Key</TableHead>
               <TableHead class="h-[50px] bg-muted/40 px-6 text-xs font-medium text-muted-foreground">最后活动</TableHead>
+              <TableHead class="h-[50px] bg-muted/40 px-6 text-right text-xs font-medium text-muted-foreground">操作</TableHead>
             </template>
           </TableRow>
         </TableHeader>
@@ -323,10 +366,20 @@ async function submit() {
                 </span>
               </TableCell>
               <TableCell class="px-6 py-3 text-xs text-muted-foreground">{{ seenAgo(n.lastSeen) || '—' }}</TableCell>
+              <TableCell class="px-6 py-3 text-right">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  class="h-[28px] rounded-[6px] px-2 text-xs"
+                  @click="openEdit(n, $event.currentTarget as HTMLElement)"
+                >
+                  编辑
+                </Button>
+              </TableCell>
             </template>
           </TableRow>
 
-          <TableEmpty v-if="!filtered.length" :colspan="props.mode === 'list' ? 7 : 6">
+          <TableEmpty v-if="!filtered.length" :colspan="7">
             {{ keyword ? '没有匹配的节点' : props.mode === 'auth' ? '还没有节点，点右上角「新增节点」接入第一个上游' : '还没有节点' }}
           </TableEmpty>
         </TableBody>
@@ -334,28 +387,32 @@ async function submit() {
     </div>
 
     <Dialog v-model:open="open">
-      <DialogContent class="node-dialog gap-0 p-0 sm:max-w-[560px]">
-        <DialogHeader class="px-6 pb-4 pt-6">
-          <DialogTitle class="text-[18px] leading-6">{{ selectedPending ? '接入 WS 节点' : '新增节点' }}</DialogTitle>
+      <DialogContent class="node-dialog grid-rows-[auto_minmax(0,1fr)_auto] max-h-[calc(100vh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[560px]">
+        <DialogHeader class="shrink-0 px-6 pb-4 pt-6">
+          <DialogTitle class="text-[18px] leading-6">
+            {{ editing ? '编辑节点凭据' : selectedPending ? '接入 WS 节点' : '新增节点' }}
+          </DialogTitle>
           <DialogDescription>
-            {{ selectedPending
-              ? '标识与 WS Key 取自节点注册报文，确认后节点下次重连（约 30 秒内）即可上线。'
-              : '保存后立即进入转发池；Token 明文存放在数据库，可随时回查。' }}
+            {{ editing
+              ? '凭据已回显可直接修改；留空保存即清空该凭据。节点标识不可改。'
+              : selectedPending
+                ? '标识与 WS Key 取自节点注册报文，确认后节点下次重连（约 30 秒内）即可上线。'
+                : '保存后立即进入转发池；Token 明文存放在数据库，可随时回查。' }}
           </DialogDescription>
         </DialogHeader>
 
-        <div class="divide-y border-y">
-          <div class="flex items-start gap-5 px-6 py-3">
+        <div class="divide-y border-y min-h-0 overflow-y-auto">
+          <div v-if="!editing" class="flex items-start gap-5 px-6 py-3">
             <label class="w-[72px] shrink-0 pt-2 text-sm">待接入</label>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
                 <Select v-model="pendingId" :disabled="!pendingNodes.length">
-                  <SelectTrigger size="sm" class="h-[34px] min-w-0 flex-1 rounded-[6px] text-sm">
-                    <SelectValue :placeholder="pendingNodes.length ? '选择已连上 WS 的节点' : '暂无待接入节点'" />
+                  <SelectTrigger size="sm" class="h-[34px] min-w-0 flex-1 rounded-[6px] text-sm [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate">
+                    <SelectValue class="min-w-0 truncate" :placeholder="pendingNodes.length ? '选择已连上 WS 的节点' : '暂无待接入节点'" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent class="max-w-[min(520px,calc(100vw-4rem))]">
                     <SelectItem v-for="p in pendingNodes" :key="p.nodeId" :value="p.nodeId">
-                      {{ p.nodeId }} · {{ p.version || '版本未知' }} · {{ ago(p.lastSeen) }}
+                      <span class="min-w-0 truncate">{{ p.nodeId }} · {{ p.version || '版本未知' }} · {{ ago(p.lastSeen) }}</span>
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -363,7 +420,7 @@ async function submit() {
                   <RefreshCwIcon class="size-4" :class="pendingLoading ? 'animate-spin' : ''" />
                 </Button>
               </div>
-              <p v-if="selectedPending" class="mt-1 text-[11px] text-muted-foreground">
+              <p v-if="selectedPending" class="mt-1 text-[11px] break-all text-muted-foreground">
                 来自 {{ selectedPending.remote }}，已尝试注册 {{ selectedPending.attempts }} 次；
                 {{ selectedPending.key ? 'WS Key 已自动填入。' : '该节点注册时未带 key，将按开放节点接入。' }}
               </p>
@@ -388,13 +445,13 @@ async function submit() {
             <div class="min-w-0 flex-1">
               <input
                 v-model="form.id"
-                :readonly="!!selectedPending"
-                class="h-[34px] w-full rounded-[6px] border bg-background px-3 font-mono text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
-                :class="selectedPending ? 'bg-muted/50 text-muted-foreground' : ''"
+                :readonly="!!selectedPending || !!editing"
+                class="h-[34px] w-full min-w-0 rounded-[6px] border bg-background px-3 font-mono text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
+                :class="selectedPending || editing ? 'bg-muted/50 text-muted-foreground' : ''"
                 placeholder="hk-01"
               />
-              <p class="mt-1 text-[11px] text-muted-foreground">
-                {{ selectedPending ? '取自节点注册报文，必须一致才能注册成功' : '唯一标识，上报归属与路由都按它匹配' }}
+              <p class="mt-1 text-[11px] break-all text-muted-foreground">
+                {{ editing ? '编辑时不可改，需要换标识请新增节点' : selectedPending ? '取自节点注册报文，必须一致才能注册成功' : '唯一标识，上报归属与路由都按它匹配' }}
               </p>
             </div>
           </div>
@@ -502,16 +559,16 @@ async function submit() {
           </div>
         </div>
 
-        <DialogFooter class="items-center gap-3 px-6 py-4">
-          <p v-if="formError" class="mr-auto flex items-center gap-1.5 text-xs text-destructive">
-            <CircleAlertIcon class="size-3.5" />
-            {{ formError }}
+        <DialogFooter class="shrink-0 items-center gap-3 px-6 py-4">
+          <p v-if="formError" class="mr-auto flex min-w-0 items-center gap-1.5 text-xs text-destructive">
+            <CircleAlertIcon class="size-3.5 shrink-0" />
+            <span class="break-all">{{ formError }}</span>
           </p>
           <Button variant="outline" class="h-[34px] rounded-[6px] px-3" :disabled="saving" @click="open = false">
             取消
           </Button>
-          <Button class="h-[34px] rounded-[6px] px-3" :disabled="saving" @click="submit">
-            {{ saving ? '保存中…' : selectedPending ? '确认接入' : '新增节点' }}
+          <Button class="h-[34px] rounded-[6px] px-3" :disabled="saving || formLoading" @click="submit">
+            {{ saving ? '保存中…' : formLoading ? '读取中…' : editing ? '保存修改' : selectedPending ? '确认接入' : '新增节点' }}
           </Button>
         </DialogFooter>
       </DialogContent>
