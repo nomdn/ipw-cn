@@ -148,7 +148,7 @@ const config = {
             // 仅经独立中间件转发：URL 留空，内置中间件会直接报 502 "Backend URL not configured"
             {
                 label: "上海市 上海市 奉贤区 移动",
-                id: "70dc5411-0cb6-425d-838f-a9bc81984ed4",
+                id: "74e2115a-d411-4303-9f23-bc9a7ef92782",
                 url: ""
             },
             {
