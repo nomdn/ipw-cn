@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { CheckIcon, CircleAlertIcon, CopyIcon, DownloadCloudIcon, RefreshCwIcon, SaveIcon } from '@lucide/vue'
 import { api } from '../api'
 import { useStats } from '../useStats'
+import { fetchNodeOpsOverview } from '../lib/nodeops'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -278,6 +279,18 @@ async function load() {
     initial.value = {}
     hub.value = null
     hubExists.value = false
+    // 通道/版本徽标不能再留着上一次成功时的旧值——否则会出现「明明提示走 WS，
+    // 徽标却写着 WS 长连接」的自相矛盾。用运维概览的实时状态校正。
+    try {
+      const [n] = await fetchNodeOpsOverview({ nodeIds: [nodeId.value], light: true })
+      if (n) {
+        meta.value.channel = n.channel
+        meta.value.version = n.version
+        meta.value.caps = n.capabilities ?? []
+      }
+    } catch {
+      // 概览拉不到就保留原值，别覆盖错误提示本身
+    }
   } finally {
     loading.value = false
   }
