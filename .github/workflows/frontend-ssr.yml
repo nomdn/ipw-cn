@@ -38,9 +38,15 @@ jobs:
       # 部署成功后把 sitemap 全量提交给 IndexNow（Bing/Yandex/Seznam 等共用端点），
       # 新页面/新文档以天级收录代替等爬虫回访。
       # key 存 GitHub secrets（NUXT_INDEXNOW_KEY），仓库不落任何 key；
-      # secrets 未配置时跳过该 step，不影响部署。
+      # secrets 未配置时跳过提交，不影响部署。
+      # if 条件不能直接读 secrets，所以改在 shell 里判空。
       - name: Submit sitemap to IndexNow
-        if: success() && secrets.NUXT_INDEXNOW_KEY != ''
+        env:
+          INDEXNOW_KEY: ${{ secrets.NUXT_INDEXNOW_KEY }}
         run: |
+          if [ -z "$INDEXNOW_KEY" ]; then
+            echo "NUXT_INDEXNOW_KEY 未配置，跳过提交"
+            exit 0
+          fi
           cd frontend-ssr
-          node scripts/indexnow-submit.mjs --site https://nipw.cn --key ${{ secrets.NUXT_INDEXNOW_KEY }}
+          node scripts/indexnow-submit.mjs --site https://nipw.cn --key "$INDEXNOW_KEY"
