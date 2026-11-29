@@ -2,6 +2,19 @@
 
 本文件记录面向用户/运维的版本变更。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本（SemVer）。
 
+## [v4.4.1] - 2026-11-29
+
+> 修复 Docker 镜像两个启动/接入问题，CI 加镜像冒烟测试。**建议所有容器部署用户升级。**
+
+### 🐛 修复
+
+- **镜像无法启动**：内置 nginx 用了 `location ~` 正则匹配，但裁剪编译没有 PCRE，容器一起来就报 `using regex ... requires PCRE library` 退出。改为前缀 location，行为不变
+- **节点无法从控制台端口接入**：节点 WS 通道 `/ws` 未被 nginx 转发，握手拿到的是前端页面而非升级应答。已补 `location /ws → 8092`，节点 `ws-url` 填 `ws://服务器IP:8080/ws`
+
+### 🧰 其他
+
+- docker.yml 在 amd64 构建后自动起容器做冒烟测试（控制台 HTML、`/setup/status` JSON、`/v1` 畸形路径 400、`/remote-config` 404、`/ws` 非 HTML），配置类问题在 CI 就拦截
+
 ## [v4.4.0] - 2026-11-28
 
 > 新增控制台 middleware-plus：凭据、节点池、节点配置与升级全部可视化。Docker 镜像自带前端和反代，部署完打开就能用。
