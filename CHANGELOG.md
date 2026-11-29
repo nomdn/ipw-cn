@@ -4,16 +4,16 @@
 
 ## [v4.5.0] - 2026-11-29
 
-> 控制台节点凭据可以修改了；同时修掉配置页徽标误导与长标识撑破弹窗两个问题。
+> 控制台节点凭据可改；配置页徽标与长标识弹窗两处问题一并修掉。
 
 ### ✨ 新功能
 
-- **节点凭据可编辑**：「接入凭据」页每行新增「编辑」入口，节点名称、上报方式、协议栈、归属地与 API Token / WS Key 都能改。凭据回显后直接修改，留空保存即清空；节点标识保持不变
+- **节点凭据可编辑**：「接入凭据」页每行新增「编辑」入口，名称、上报方式、协议栈、归属地与 API Token / WS Key 都能改。凭据回显后直接修改，留空保存即清空；节点标识保持不变
 
 ### 🐛 修复
 
-- **配置页徽标与状态矛盾**：节点 WS 掉线后配置读取失败，但页头仍显示上一次成功时的「WS 长连接 / 版本号」徽标，看起来像「明明走 WS 却提示改走 WS」。失败时改为从运维概览拉取实时通道状态校正徽标
-- **长节点标识撑破弹窗**：接入节点时标识过长会把「新增节点」弹窗与待接入下拉撑出屏幕。下拉改为截断显示，弹窗限高、表单区独立滚动
+- **配置页徽标与状态矛盾**：节点 WS 掉线后配置读取失败，页头仍显示上一次成功时的「WS 长连接 / 版本号」。失败时改为从运维概览拉取实时状态校正徽标
+- **长节点标识撑破弹窗**：接入节点时标识过长会把弹窗和待接入下拉撑出屏幕。下拉改为截断显示，弹窗限高、表单区独立滚动
 
 ## [v4.4.1] - 2026-11-29
 
@@ -21,12 +21,12 @@
 
 ### 🐛 修复
 
-- **镜像无法启动**：内置 nginx 用了 `location ~` 正则匹配，但裁剪编译没有 PCRE，容器一起来就报 `using regex ... requires PCRE library` 退出。改为前缀 location，行为不变
-- **节点无法从控制台端口接入**：节点 WS 通道 `/ws` 未被 nginx 转发，握手拿到的是前端页面而非升级应答。已补 `location /ws → 8092`，节点 `ws-url` 填 `ws://服务器IP:8080/ws`
+- **镜像无法启动**：内置 nginx 用了 `location ~` 正则匹配，但裁剪编译没有 PCRE，容器起来即报 `using regex ... requires PCRE library` 退出。改为前缀 location
+- **节点无法从控制台端口接入**：节点 WS 通道 `/ws` 未被 nginx 转发，握手拿到的是前端页面。已补 `location /ws → 8092`，节点 `ws-url` 填 `ws://服务器IP:8080/ws`
 
-### 🧰 其他
+### 🔧 构建/CI
 
-- docker.yml 在 amd64 构建后自动起容器做冒烟测试（控制台 HTML、`/setup/status` JSON、`/v1` 畸形路径 400、`/remote-config` 404、`/ws` 非 HTML），配置类问题在 CI 就拦截
+- docker.yml 在 amd64 构建后起容器做冒烟测试（控制台 HTML、`/setup/status` JSON、`/v1` 畸形路径 400、`/remote-config` 404、`/ws` 非 HTML）
 
 ## [v4.4.0] - 2026-11-28
 
@@ -35,43 +35,48 @@
 ### ✨ 新功能
 
 - **控制台（middleware-plus）**：可视化管理接入凭据与节点池、拨测仪表盘；节点配置支持单节点读写 `setting.json` 与批量下发（WS 长连接优先、HTTP 管理面兜底）；远端配置由控制台托管（脱敏落库、轮换 token、随下发注入 `remote-config-url`）；节点升级支持批量 OTA、批量重启与版本 / 在线时长 / 掉线次数观测，结果以节点重连上报为准
-- **节点池一键导出**：节点配置页把登记的节点（含明文 api-keys / ws-keys）导出为 middleware-go `setting.json` 片段，批量模式可按勾选节点导出
+- **节点池一键导出**：把登记的节点（含明文 api-keys / ws-keys）导出为 middleware-go `setting.json` 片段，批量模式可按勾选节点导出
 - **节点重启能力**：节点侧新增 WS `type=restart` 与 `POST /v1/restart`，`/info` 与注册报文带上报版本、进程启动时刻与运行秒数
-- **构建目标**：打 `v*` 标签后 Release 附带 `middleware-plus-<系统>-<架构>` 压缩包（二进制 + 前端 + 配置示例，覆盖 linux / windows / darwin / freebsd）；Docker 镜像 `ghcr.io/nomdn/ipw-cn/lemon-ipw-middleware-plus`（amd64 / arm64 / armv7）自带控制台前端与源码编译的轻量 nginx，对外单端口，部署即用
-- **部署文档**：新增 `deploy-middleware-plus`（Docker / 二进制两条路线）、中间件 API、本地自检三篇，全部部署指南重写为可照抄执行的风格
+- **构建目标**：打 `v*` 标签后 Release 附带 `middleware-plus-<系统>-<架构>` 压缩包（二进制 + 前端 + 配置示例，覆盖 linux / windows / darwin / freebsd）；Docker 镜像 `ghcr.io/nomdn/ipw-cn/lemon-ipw-middleware-plus`（amd64 / arm64 / armv7）自带控制台前端与源码编译的轻量 nginx，对外单端口
+- **部署文档**：新增 `deploy-middleware-plus`（Docker / 二进制两条路线）、中间件 API、本地自检三篇，部署指南改为可照抄执行的步骤
 
 ### 🐛 修复
 
-- **畸形 URL 可打挂中间件**：转发口对 `GET /v1/foo` 这类少于三段的路径取 `slug[1]` 越界 panic，Fiber 默认不 recover，一条请求就能让进程退出（反代侧表现为 502）。middleware-plus 与 middleware-go 同源同 bug，均已补长度守卫并挂 `recover` 兜底（panic 只回 500 不再带走进程）
+- **畸形 URL 可打挂中间件**：转发口对 `GET /v1/foo` 这类少于三段的路径取 `slug[1]` 越界 panic，Fiber 默认不 recover，一条请求就能让进程退出。middleware-plus 与 middleware-go 同源同 bug，均已补长度守卫并挂 `recover` 兜底（panic 只回 500）
 
 ## [v4.3.3] - 2026-11-28
 
-### 🛠 修复
+### 🐛 修复
 
 - **SSL 检测结果渲染崩溃**：v4.3.2 改造时 `ssl.vue` 的 import 漏掉 `extractHost`，而「证书有效 / 不支持 IPv6」结论块仍有 12 处调用，检测完成后抛 `TypeError: extractHost is not a function`，结论区无法展示
 
 ## [v4.3.2] - 2026-11-16
 
-> 拨测目标不再被截断：detail / ssl / speed 按用户输入的完整 URL（含路径与查询串）探测；whois / dns / dnssec 支持中文域名。
+> 拨测目标不再被截断，whois / dns / dnssec 支持中文域名。
 
-### 🛠 修复
+### ✨ 新功能
 
-- **拨测目标丢弃路径与查询串**：detail / ssl / speed 之前用 `extractHost` 只取 host，`https://example.com/bigfile.zip` 实际测的是首页，带 `?status=500` 这类参数的目标也失效。新增 `extractTarget`（只剥协议前缀）与 `encodeTargetPath`（目标整体编码进路径段，`?` 叠两层编码穿过框架的查询串切分）
-- **中间件转发破坏目标查询串**：h3 按字面 `?` 切分查询串，带查询串的目标经兜底转发必然拼坏。中间件改为循环解码（≤3 层）还原目标、按最小编码（`%` / `?` / `#`）拼回下游
-- **fiber 节点不解码路径参数**：带查询串目标到达节点后 `%3F` 不还原，查询串到不了真实目标。`normalizeURL` 补 `url.PathUnescape`
-- **中文域名查询失败**：whois / dns / dnssec 只认 ASCII 域名，`中文.com` 原文发送必然查不到。入口统一 `toPunycode()`（`x/net/idna` Lookup profile，与浏览器地址栏一致），fiber 版 dns / dnssec handler 同步补参数解码
+- 静态资源迁至备案加速域 `static.wsmdn.top`
+- 首页正文迁至 `/ip-query`，新增移动与联通 IPv6 教程
+- SEO 整改与 IPv6 检测词族建设
 
-### ⚠️ 行为变化
+### 🐛 修复
 
-- 拨测目标保留路径与查询串，测速与网站检测结论与输入一致
-- tcping / ipv6tcping 不变：TCP 探测目标只有 host:port 语义
-- 未升级的旧节点上，带查询串的目标仍不生效（控制参数不受影响），需节点升级后恢复
+- **拨测目标丢弃路径与查询串**：detail / ssl / speed 之前用 `extractHost` 只取 host，`https://example.com/bigfile.zip` 实际测的是首页。新增 `extractTarget`（只剥协议前缀）与 `encodeTargetPath`（目标整体编码进路径段）
+- **中间件转发破坏目标查询串**：h3 按字面 `?` 切分查询串。中间件改为循环解码（≤3 层）还原目标、按最小编码（`%` / `?` / `#`）拼回下游
+- **fiber 节点不解码路径参数**：带查询串目标到达节点后 `%3F` 不还原。`normalizeURL` 补 `url.PathUnescape`
+- **中文域名查询失败**：whois / dns / dnssec 入口统一 `toPunycode()`（`x/net/idna` Lookup profile），fiber 版 dns / dnssec handler 同步补参数解码
+- 裸 `/ipv6` 重定向目标回退为 `/location`
+
+### 🔧 构建/CI
+
+- IndexNow key 全走环境变量，仓库不再保存任何 key
 
 ## [v4.3.1] - 2026-11-01
 
-### 🛠 修复
+### 🐛 修复
 
-- **resolveASN 优先级调整**：改回 `maxmind_asn` 打头（whois 段的 AS 以 GeoLite2-ASN 为各家共认基准），`lemondb_asn` 退居未命中补位，链路为 maxmind_asn → lemondb_asn → dbip_asn → ip2location_asn
+- **resolveASN 优先级调整**：改回 `maxmind_asn` 打头（whois 段的 AS 以 GeoLite2-ASN 为基准），`lemondb_asn` 退居未命中补位，链路为 maxmind_asn → lemondb_asn → dbip_asn → ip2location_asn
 
 ## [v4.3.0] - 2026-11-01
 
@@ -79,25 +84,23 @@
 
 ### ✨ 新功能
 
-- **接入 LemonDB 作为定位与 ASN 源**：`/v1/location` 与 `/v1/asn` 全链路新增 `lemondb` / `lemondb_asn` 输出。LemonDB（nomdn/LemonDB 月度构建）为全球打底 + 中国省市县高精度层：中国段含省/市/区县 + 运营商 + 网络类型 + GB/T 2260 区划码，v6 部分段可到区县；坐标全库统一 WGS-84，`coord_system` 字段透传
-- **ASN 解析优先级重排**：`resolveASN` 改为 lemondb_asn → maxmind_asn → dbip_asn → ip2location_asn（补齐未命中兜底），whois 段与 ws 同步
-- **LemonDB 自动下载**：`PullDatabase` 新增 `LEMON-LOCATION.mmdb` / `LEMON-ASN.mmdb` 任务，走 ghproxy 镜像链；启动即拉 + 每日 ETag 条件请求，节点中断后恢复可在一天内追平
-- **归属地地图**：location 页新增地图（高德瓦片直连 + Leaflet + 免 key），多源打点直观对比各库定位差异与离散度；坐标按源静态标记或 `coord_system` 动态判断（LemonDB），经 `wgs84ToGcj02` 统一转 GCJ-02 与底图对齐
+- **接入 LemonDB 作为定位与 ASN 源**：`/v1/location` 与 `/v1/asn` 全链路新增 `lemondb` / `lemondb_asn`。LemonDB（nomdn/LemonDB 月度构建）为全球打底 + 中国省市县高精度层：中国段含省/市/区县、运营商、网络类型与 GB/T 2260 区划码；坐标统一 WGS-84，`coord_system` 字段透传
+- **LemonDB 自动下载**：启动即拉 + 每日 ETag 条件请求，中断后恢复可在一天内追平
+- **归属地地图**：location 页新增地图（高德瓦片直连 + Leaflet + 免 key），多源打点，坐标按源静态标记或 `coord_system` 动态判断，经 `wgs84ToGcj02` 统一转 GCJ-02 与底图对齐
 - **地图数据源补充**：DB-IP City、GeoCN（含区划政府驻地坐标打点）
-- **ASN 页节点池**：改为「双栈 ∩ IPLocationAPI」节点交集，只展示两个接口都通的节点
-- **前端 LemonDB 展示**：location 表格首行 + asn 页 LemonDB ASN 行；locate.md 补字段说明
+- **ASN 页节点池**：改为「双栈 ∩ IPLocationAPI」节点交集
+- 恢复西安电信节点（cn-xian）
 
-### 🛠 修复
+### 🐛 修复
 
 - **GeoCN 行政区划下载单点依赖**：jsdelivr 被墙时数据永久缺失，补镜像列表兜底
-- **地图最大缩放瓦片空白**：高德栅格瓦片原生上限约 17 级，声明 `maxNativeZoom=17` 后更高缩放自动放大 17 级瓦片（轻度模糊但不再空白）
+- **地图最大缩放瓦片空白**：高德栅格瓦片原生上限约 17 级，声明 `maxNativeZoom=17` 后更高缩放自动放大 17 级瓦片
 - **MaxMind/DB-IP 地图打点无效**：字段名与实际 JSON 不符（小写 `latitude`/`longitude`），修正后打点恢复
-- 节点池恢复西安电信节点（cn-xian）
 
 ### ⚠️ 行为变化
 
 - `/v1/location` 输出新增 `lemondb` 键（全源之首）；`/v1/asn` 与 ws 的 asn 分支新增 `lemondb_asn`
-- ASN whois 段的解析库优先级变化（见上），lemondb 未命中的 IP 会依次落到 maxmind / dbip
+- ASN whois 段的解析库优先级改为 lemondb 打头，未命中依次落到 maxmind / dbip / ip2location
 - ipdb 目录新增约 70MB 的 LemonDB 两库磁盘占用（首次启动后台自动拉取，不阻塞服务）
 
 ## [v4.2.0] - 2026-10-25
@@ -109,25 +112,25 @@
 - **DNSSEC 验证重写**：默认解析器内置境外 DO 友好列表（1.1.1.1 / 8.8.8.8 等，IPv4/IPv6 双栈 14 地址）；新增 DNSKEY 自验签（TLD 与无 A 记录域名可验）；DS 与 A 并行查询；解析器不支持 DNSSEC 时给出配置提示
 - **SSL 检查新增 SAN 字段**：返回证书全部主体别名（DNS + IP）
 - **IndexNow 接入**：key 静态文件 + 提交端点（GET 全量 / POST 增量）+ 部署后自动向 Bing/Yandex 提交 sitemap
-- **文档图灯箱**：全站文档图片点击放大（el-image-viewer），支持多图切换、滚轮缩放、旋转、Esc 关闭、路由切换自动关闭
+- **文档图灯箱**：全站文档图片点击放大，支持多图切换、滚轮缩放、旋转、Esc 关闭、路由切换自动关闭
 - **高级选项输入规整**：DNS 服务器填纯域名自动补全为 `https://域名/dns-query`，缺 scheme/路径/端口的写法自动补齐
 - **EO 特供获得请求级解析**：`dns=` / `dns4=` / `dns6=` / `resolve=` 全套参数与主线对齐，DialContext DNS 接管 + SSRF 预检同源
 - **ipdb 后台初始化**：首次启动不再被 450MB 下载阻塞，服务降级运行、库就绪一个上线一个
-- **DNSSEC 原理文档**：/dnssec 页新增原理介绍、验证链图（OpenAI 风）与字段说明
+- **DNSSEC 原理文档**：/dnssec 页新增原理介绍、验证链图与字段说明
 
-### 🛠 修复
+### 🐛 修复
 
-- **DNSSEC「一直用不了」**：国内公共解析器带 DO 位也不返回 RRSIG（根因，实测 6 家）；TLD/无 A 记录域没有验签路径；DS 只在失败路径查询——三项全修
+- **DNSSEC「一直用不了」**：国内公共解析器带 DO 位也不返回 RRSIG（实测 6 家）；TLD/无 A 记录域没有验签路径；DS 只在失败路径查询——三项全修
 - **构建 EBUSY 静默失败**：运行中的服务锁住 `.output` 导致产物不更新，`.gitignore` 同步补齐 agent 工具目录
 - **内置中间件**：h3 不解码路径 `%2F`，带协议头的拨测目标经兜底转发必然拼坏——已与 fiber 语义对齐
-- **/ipv6 空壳页**：改为服务端 301（消除无 h1/无 title 的低质量页）
+- **/ipv6 空壳页**：改为服务端 301
 - **sitemap**：全站显式枚举 + 权重标注
 - whois 摘除自定义解析后回归系统解析器；EO 同步
 
-### ⚡ 优化（ipdb）
+### ⚡ 性能（ipdb）
 
 - 条件下载（ETag/Last-Modified）：日更不再全量重拉 450MB
-- 单文件下载超时 60s → 10 分钟（大文件慢链路不再必然失败）
+- 单文件下载超时 60s → 10 分钟
 - bilibili 并行查询 + 负缓存 + singleflight（/v1/location 首查 292ms → 复查 1.7ms）
 - 数据库加载器原子换指针：日更重载零服务真空窗
 
@@ -136,4 +139,401 @@
 - `/v1/whois` 不再接受 `dns=` 参数（静默忽略）
 - `/ipv6` 改为服务端 301 到 `/location`
 - DNSSEC 默认走境外解析器：网络屏蔽/劫持这些 UDP 53 时需配置 `dnssec-server`
-- 部署/构建前需停掉 3000/4000 端口的服务进程（EBUSY 会静默失败，本次已验证此坑）
+- 部署/构建前需停掉 3000/4000 端口的服务进程（EBUSY 会静默失败）
+
+## [v4.1.0] - 2026-10-17
+
+### ✨ 新功能
+
+- **拨测支持请求级 DNS 与强制解析**，前后端与中间件全链路透传
+
+### 🐛 修复
+
+- ASN 页的 `geolite2_asn` / `ip2location_asn` 值补上 `AS` 前缀
+
+## [v4.0.2] - 2026-10-05
+
+### ✨ 新功能
+
+- frontend-svelte（SvelteKit 3）接管 ipw-cn Worker；该目录在本版内移除
+
+### 🐛 修复
+
+- **ASN WHOIS 支持多 RIR 解析**，补 ASN 库兜底与缓存键归一化
+- 移动端两个 IP 块间的大空隙：min-height 只留给 IPv6 行，IP 行 margin 归零
+
+### ⚡ 性能
+
+- modulepreload 降级 + 探测提前 + 关 appManifest + 链接色达标，LH desktop 100
+- 修文档页移动端 500，LH 升至 95/86/93；主题色改 `#299764`
+
+### 🔧 其他
+
+- 撤回文档内容图片宽高注入；前端还原原版 Element Plus 观感，图标改用本地 EP 图标
+
+## [v4.0.1] - 2026-10-03
+
+### ✨ 新功能
+
+- 首屏性能与可访问性打磨，缓存控制交 CDN 侧
+- 构建和发布流程支持并行构建与版本元数据计算
+
+### ♻️ 重构
+
+- 配置字面量归一成一张表，布尔与字符串彻底等价
+- 四个开关统一字面值口径，新增 `access-log` 热开关
+
+## [v4.0.0] - 2026-10-01
+
+### ✨ 新功能
+
+- **非 root 安装**：install.sh 询问是否降级，contribute.sh 静默降级
+- **贡献节点脚本**：安装脚本支持配置 IP 数据库和中间件地址
+
+### 🐛 修复
+
+- ASN 页去掉重复的 AS 前缀，后端返回值已自带
+- systemd 单元里路径不再加引号，并拦截含空格的安装目录
+
+### ♻️ 重构
+
+- 迁移到 Fiber v3、收敛配置读取，修拨测内存放大并重定缓存 TTL
+
+## [v3.7.0] - 2026-09-25
+
+### ✨ 新功能
+
+- 文档导航收敛到单一组件 + 窄屏抽屉承载；首屏性能与可访问性打磨
+- 拆分 `GET /info`，健康检查只回存活
+
+### 🐛 修复
+
+- 下线三个节点；修复 DNS 结果表列溢出；根页 IP 查询改并行
+- 同步主线的 Rcode 透出与服务器地址格式校验
+- 补注册局 referral 追踪，修复 .top 等域名查询超时
+- 撤除 DoH 私网拦截，补地址格式校验，负响应透出 Rcode
+
+### 📝 文档
+
+- 域名自有化，补四篇 API 文档与 9 张配图
+
+## [v3.6.3] - 2026-09-19
+
+### 🐛 修复
+
+- 下载落盘后显式补执行位，修复 preflight 阶段 permission denied
+
+## [v3.6.2] - 2026-09-19
+
+### 🐛 修复
+
+- `nodeIsProbeType` 白名单补齐 location，与中心侧对齐
+
+## [v3.6.1] - 2026-09-19
+
+### ✨ 新功能
+
+- DNS 留空即自动探测 / WS 预设指向收集中心 / 注册 key 自动生成
+
+### 🐛 修复
+
+- WS 已知帧（report / config_result / ota_result）显式丢弃，不再落 default 刷日志
+
+### 🔧 其他
+
+- 补百度站点验证 meta；清空 ICP 与公安备案配置并更新 siteUrl
+
+## [v3.6.0] - 2026-09-13
+
+### ✨ 新功能
+
+- **节点远程运维能力落地**：运行时配置 / 能力协商 / OTA 下发 + EO 上报通道
+
+## [v3.5.0] - 2026-09-06
+
+### ♻️ 重构
+
+- 上报归属收敛——节点为唯一记录者，废除前端转发双算协议
+
+## [v3.4.0] - 2026-08-29
+
+### ✨ 新功能
+
+- 对接数据上报收集中心
+
+### 🐛 修复
+
+- 非 OTA 节点启动即退出
+
+## [v3.3.1] - 2026-08-29
+
+### 🐛 修复
+
+- 恢复 setting.json 的 port 生效（env > setting.json > 默认 8080）
+
+## [v3.3.0] - 2026-08-29
+
+### ✨ 新功能
+
+- **OTA 优雅交接与中间件自更新**，多架构镜像；节点 id 支持自定义（默认生成 UUID）
+- 新增 OTA 自更新开关（`node-ota` / `NODE_OTA`）；major 版本变化不自动更新
+
+### ♻️ 重构
+
+- 下载临时文件使用远端资产名
+
+## [v3.2.0] - 2026-08-28
+
+### ✨ 新功能
+
+- DNS / DNSSEC 服务器留空时自动探测系统 DNS 兜底
+- IP2Location 行右侧列显示 ASN 组织信息
+- 装载 IP2Location LITE ASN 与 DB11 数据库
+- 增加网站不支持 IPv4 的检测结论分支
+
+### 🐛 修复
+
+- 修正 ip2region 管道串解析错位
+- 移除重复的节点配置并调整节点顺序
+
+### ♻️ 重构
+
+- ipv6.vue 只保留跳转 /location，其余删除
+
+### 📝 文档
+
+- 修正 IP 数据库下载体积 200MB → 450MB；补 DNS 自动探测兜底说明
+
+### 🔧 其他
+
+- location 页 IP2Location 行去掉邮编与时区展示
+
+## [v3.1.0] - 2026-08-27
+
+### ♻️ 重构
+
+- 项目结构重组：Go 后端迁入 `src/`，serverless 迁入 `serverless/`
+
+### 📝 文档
+
+- 更新 README 项目结构说明
+
+## [v3.0.0] - 2026-08-26
+
+### ✨ 新功能
+
+- 更新中间件和节点配置
+
+### ♻️ 重构
+
+- 配置键统一 kebab-case、ip2region 返回 JSON、WS 多活
+
+## [v2.1.0] - 2026-08-24
+
+### ✨ 新功能
+
+- CURL 查询 IP 接口
+
+### 📝 文档
+
+- 说明可同时连接多个中间件地址；补社区 IPW 版本链接，修正 README 链接格式
+
+## [v2.0.0] - 2026-08-23
+
+### ♻️ 重构
+
+- 拆分 `apiKeys` / `wsKeys` 为独立鉴权表
+- 配置大重构——节点池统一结构（APIBaseURL 三栈 + IPLocationAPI 纯数组）
+
+### 🐛 修复
+
+- 统一配置文件中的 `access_token` 为 `access-token`
+- 修复 ipdb 配置为字符串类型的问题，补 `node-key`
+
+### 📝 文档
+
+- 安装脚本管道执行警告、统一 GitHub alert 语法、更新 README 安装命令与链接
+
+### 🔧 其他
+
+- 删除不再使用的 setting.json
+
+## [v1.2.1] - 2026-08-22
+
+### 🐛 修复
+
+- WS 通道转发响应缺 Content-Type（text/plain → application/json）
+- 补全 SINGLE_STACK；修正一键安装脚本；移除误上传的测试配置
+
+### 📝 文档
+
+- 清理 README 的过时内容
+
+## [v1.2.0] - 2026-08-21
+
+### ✨ 新功能
+
+- 一键安装脚本：install.sh 交互式部署 + systemd；快速开始只保留交互式部署
+
+### ♻️ 重构
+
+- WS 配置去 IPW 前缀、删除 command 指令、注册被拒 30s 重试
+
+## [v1.1.0] - 2026-08-20
+
+### ✨ 新功能
+
+- WS 通道、探针函数抽取 webtest、统一 viper 配置、DNS 主从 failover
+- 文档站新增简介/部署方案页与 favicon；中间件不再透传 Origin
+
+## [v1.0.0] - 2026-08-18
+
+### ✨ 新功能
+
+- 文档站初始化、远端配置、DNS 双通道、Release 配置文件附件
+
+### 🐛 修复
+
+- 关闭 nuxt-security 静态页安全头写入 `_headers`，修复 Cloudflare 部署超长行错误
+
+## [v1.0.0-rc9.1] - 2026-08-14
+
+### ✨ 新功能
+
+- 独立转发中间件支持 Docker 部署、环境变量、CORS
+
+### 🐛 修复
+
+- 修复节点重试和 middleware 重试竞态；修复 ACTION 部署覆盖 ENV
+
+## [v1.0.0-rc9] - 2026-08-14
+
+### ✨ 新功能
+
+- 添加独立转发中间件，支持多节点候选重试与配置覆盖
+
+### 🐛 修复
+
+- 更新模块路径为正确的 GitHub 地址；注释掉本地中间件地址以避免冲突
+- 优化参数类型定义，确保后端 ID 和 API 类型正确
+- zstd decoder 保持打开直到关闭
+
+### 🔧 其他
+
+- 删除 zstd 测试文件；优化生成截图时的提示
+
+## [v1.0.0-rc8] - 2026-08-13
+
+### ✨ 新功能
+
+- 新增 middleware-go 中间件、外部中间件候选重试与响应式折叠菜单
+- 添加 `NITRO_PRESET` 环境变量以支持 Cloudflare Workers 部署
+
+### 🐛 修复
+
+- 移除不必要的 cloudflare-module 预设；修复 Umami 两次请求与移动端样式
+
+## [v1.0.0-rc7.1] - 2026-08-10
+
+### ✨ 新功能
+
+- 增强错误处理和调试信息；多个页面支持可选错误属性
+- 更新样式和文档链接；优化 IPv6 提示逻辑；清理 API 密钥配置
+
+## [v1.0.0-rc7] - 2026-08-09
+
+### ✨ 新功能
+
+- 重构路由中间件，ASN / DNSSEC / SSRF 接入；UDPing / Whois / DNSSEC 与前端路由、缓存同步调整
+- 新增 DNSSEC 前端中间件路由
+
+### 🐛 修复
+
+- 更新 .gitignore 以包含 setting.json；修复配置文件中的 DNS 服务器地址
+- 修复部分图标的字体兼容性
+
+### 📝 文档
+
+- 添加 Contributor Covenant 行为准则
+
+## [v1.0.0-rc6.1] - 2026-08-03
+
+### 🐛 修复
+
+- 修复 CORS；EdgeOne 版本实现与 main.go 保持一致
+
+## [v1.0.0-rc6] - 2026-08-02
+
+### ✨ 新功能
+
+- CORS 配置
+- tcping / initHTTPClient 对 IP 直连跳过 DNS 与 SSRF 防护
+- 新增江苏 IPLocationAPI 节点
+
+### 🐛 修复
+
+- 修复 Dockerfile 构建、DBIP ASN 与 GeoCN 运营商数据
+- 修复 EdgeOne 兼容版本在其他平台无法运行
+
+## [v1.0.0-rc5] - 2026-07-30
+
+### ✨ 新功能
+
+- 更新前端配置及页面节点信息
+
+### 🐛 修复
+
+- DNS 计时测量与 TCP/HTTP 连接精度
+- 单等号笔误；文档过时描述；EdgeOne serverless 在其他平台的兼容性
+
+## [v1.0.0-rc4] - 2026-07-29
+
+### ✨ 新功能
+
+- 添加响应式样式，优化 IP 信息展示
+
+### 🐛 修复
+
+- checkSSL 取到 IPv6 而非 IPv4：统一用 ResolveARecord / ResolveAAAARecord；EdgeOne 版补 initHttpClient 调用；ResolveIP 支持 IP 地址直接返回
+
+## [v1.0.0-rc3] - 2026-07-24
+
+### ✨ 新功能
+
+- 窄屏响应式样式；清理 SSRF 日志；更新 setting.json
+
+## [v1.0.0-rc2] - 2026-07-24
+
+### 🐛 修复
+
+- 补 URL scheme 校验，消除 CodeQL SSRF 告警
+
+### ♻️ 重构
+
+- SSRF 防护抽成独立包，加中英双语注释
+
+## [v1.0.0-rc1.1] - 2026-07-24
+
+### 🔧 构建/CI
+
+- 调整 Release 名称与 CodeQL 工作流；依赖升级（quic-go、x/crypto、x/net、hono）
+
+## [v1.0.0-rc1] - 2026-07-24
+
+> 首个公开版本：SSR 前端 + Go 后端，地址查询、拨测、归属地全部上线，支持 EdgeOne / Cloudflare Workers / Docker 部署。
+
+### ⚠️ 破坏性变更
+
+- 删除对 Vite Vue SPA 的支持，前端统一走 SSR
+
+### ✨ 新功能
+
+- **SSR 前端**：IPv4/IPv6 地址查询、TCPing、DNS 查询、网站测速、SSL 检测、IPv6 网站检测、IP 归属地页面；响应式布局与暗色模式
+- **Go 后端**：ipdb 多数据源并行查询与缓存，GitHub 代理下载数据库；支持单栈机器部署
+- **边缘部署**：EdgeOne 版本（DoH 解析）、Cloudflare Workers 部署配置、Dockerfile
+- 公告、Umami 统计、搜索引擎索引控制与 sitemap
+
+### 🐛 修复
+
+- SSRF DNS rebinding；Cloudflare Workers 运行问题；目标证书失效时检查无结果；DNS 结果 Record 为 nil；测速 URL 多协议头；资源引用与工作区配置错误
+- 前端工具与 CSS 去重；下线美团接口
