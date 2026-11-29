@@ -145,3 +145,51 @@ func adminUpdateNodeHandler(c fiber.Ctx) error {
 	log.Printf("[admin] node updated: %s (ws=%v, location=%v)", n.ID, n.WS, n.Location)
 	return c.JSON(nodeDetail(n))
 }
+
+// adminDeleteNodeHandler DELETE /admin/nodes/:id —— 删除节点及其专属数据。
+// 历史拨测明细（report_stats / report_probes）保留，供运维回溯；
+// 节点专属的托管配置文档与连接统计随节点一起删掉，避免留下无主数据。
+func adminDeleteNodeHandler(c fiber.Ctx) error {
+	if appDB == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "database not configured"})
+	}
+	id := strings.TrimSpace(c.Params("id"))
+	if id == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "节点标识不能为空"})
+	}
+
+	var exists int
+	if err := appDB.QueryRow(q(appDBDriver, `SELECT COUNT(1) FROM nodes WHERE id = ?`), id).Scan(&exists); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	if exists == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "节点不存在：" + id})
+	}
+
+	tx, err := appDB.Begin()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer tx.Rollback()
+	for _, stmt := range []string{
+		`DELETE FROM nodes WHERE id = ?`,
+		`DELETE FROM node_config_docs WHERE node_id = ?`,
+		`DELETE FROM node_conn_stats WHERE node_id = ?`,
+	} {
+		if _, err := tx.Exec(q(appDBDriver, stmt), id); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	forgetNodeAttempt(id)
+	nodes, err := loadNodes(appDB)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	applyNodes(nodes)
+	log.Printf("[admin] node deleted: %s", id)
+	return c.JSON(fiber.Map{"ok": true, "id": id})
+}

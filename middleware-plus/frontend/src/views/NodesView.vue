@@ -1,8 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { CheckIcon, CircleAlertIcon, MapPinIcon, PlusIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon } from '@lucide/vue'
+import { CheckIcon, CircleAlertIcon, MapPinIcon, PlusIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, Trash2Icon } from '@lucide/vue'
 import { api } from '../api'
 import { useStats, type NodeRow } from '../useStats'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -218,6 +229,22 @@ watch(open, async (v) => {
   el.style.setProperty('--dlg-oy', `${Math.round(o.y - r.top)}px`)
 })
 
+// 删除节点：确认后调 DELETE，关联节点凭据/托管配置/连接统计一起清掉，历史拨测明细保留。
+const deleting = ref('')
+const deleteError = ref('')
+async function removeNode(id: string) {
+  deleting.value = id
+  deleteError.value = ''
+  try {
+    await api(`/admin/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    await load()
+  } catch (e: any) {
+    deleteError.value = e?.message || '删除失败'
+  } finally {
+    deleting.value = ''
+  }
+}
+
 async function submit() {
   formError.value = ''
   const id = form.id.trim()
@@ -291,6 +318,11 @@ async function submit() {
     <p v-if="error" class="mt-4 flex items-start gap-2 rounded-[10px] border p-3 text-sm text-muted-foreground">
       <CircleAlertIcon class="mt-0.5 size-4 shrink-0" />
       <span>{{ error }}</span>
+    </p>
+
+    <p v-if="deleteError" class="mt-3 flex items-center gap-1.5 text-xs text-destructive">
+      <CircleAlertIcon class="size-3.5" />
+      {{ deleteError }}
     </p>
 
     <div class="rise-in mt-4 overflow-hidden rounded-[10px] border bg-card" style="animation-delay: 100ms">
@@ -369,14 +401,45 @@ async function submit() {
               </TableCell>
               <TableCell class="px-6 py-3 text-xs text-muted-foreground">{{ seenAgo(n.lastSeen) || '—' }}</TableCell>
               <TableCell class="px-6 py-3 text-right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  class="h-[28px] rounded-[6px] px-2 text-xs"
-                  @click="openEdit(n, $event.currentTarget as HTMLElement)"
-                >
-                  编辑
-                </Button>
+                <div class="flex items-center justify-end gap-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="h-[28px] rounded-[6px] px-2 text-xs"
+                    :disabled="deleting === n.id"
+                    @click="openEdit(n, $event.currentTarget as HTMLElement)"
+                  >
+                    编辑
+                  </Button>
+                  <AlertDialog>
+                    <AlertDialogTrigger as-child>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        class="size-[28px] text-muted-foreground hover:text-destructive"
+                        :disabled="deleting === n.id"
+                        :title="`删除 ${n.label}`"
+                      >
+                        <Trash2Icon class="size-3.5" />
+                        <span class="sr-only">删除 {{ n.label }}</span>
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>删除节点</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          确定删除「{{ n.label }}」（{{ n.id }}）？节点凭据、托管配置与连接统计会一并清除，节点将退出转发池；历史拨测明细保留。此操作不可撤销。
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>取消</AlertDialogCancel>
+                        <AlertDialogAction variant="destructive" :disabled="deleting === n.id" @click="removeNode(n.id)">
+                          {{ deleting === n.id ? '删除中…' : '删除' }}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </div>
               </TableCell>
             </template>
           </TableRow>

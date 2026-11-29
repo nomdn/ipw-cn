@@ -66,6 +66,16 @@ func recordNodeAttempt(nodeID string, ok bool) {
 	nodeAttemptMu.Unlock()
 }
 
+// forgetNodeAttempt 删除节点时清掉它的存活探测缓存，避免无主条目一直占着内存。
+func forgetNodeAttempt(nodeID string) {
+	if nodeID == "" {
+		return
+	}
+	nodeAttemptMu.Lock()
+	delete(nodeAttempts, nodeID)
+	nodeAttemptMu.Unlock()
+}
+
 // nodeHealthFor 返回节点状态与最后活跃时间（unix 毫秒，0 表示未知）。
 func nodeHealthFor(n NodeRecord) (status string, lastSeen int64) {
 	if n.WS {
