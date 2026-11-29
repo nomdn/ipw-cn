@@ -166,6 +166,8 @@ function openDialog() {
 async function openEdit(node: NodeRow, trigger: HTMLElement) {
   editing.value = node.id
   Object.assign(form, blankForm())
+  // 编辑时标识只读，必须先填回节点 ID，否则保存会被「节点标识必填」挡住
+  form.id = node.id
   formError.value = ''
   pendingId.value = ''
   pendingNodes.value = []
