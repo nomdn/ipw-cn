@@ -202,7 +202,7 @@ onMounted(() => {
       </el-button>
     </div>
 
-    <AdvancedOptions ref="adv" stack="ipv6" />
+    <AdvancedOptions ref="adv" stack="ipv6" show-redirect />
 
     <div v-if="error" class="error-message">
       {{ error }}

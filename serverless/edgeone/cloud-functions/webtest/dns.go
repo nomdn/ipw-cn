@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	lemon_ssrf "edgeone-cloud-functions/ssrf"
 )
 
 // 腾讯云标准 DoH 端点
@@ -170,6 +172,8 @@ type ReqResolve struct {
 	resolve  map[string]string // resolve=：域名 → IP 或另一域名
 	resolve4 map[string]string // resolve4=
 	resolve6 map[string]string // resolve6=
+
+	noRedirect bool // noredirect=1：跳过 HTTP 重定向，返回原始 3xx（仅 detail/ssl/speed 生效）
 }
 
 // ParseReqResolve 从 query 解析全部 9 个参数（dns/dns4/dns6、resolve/resolve4/resolve6）。
@@ -191,6 +195,12 @@ func ParseReqResolve(get func(string) string) (ReqResolve, error) {
 				return ReqResolve{}, fmt.Errorf("%s must be a comma-separated list of ip:port or DoH URLs", item.key)
 			}
 		}
+	}
+	// 跳过重定向：noredirect=1 / true / yes / on 视为开启，其余（含缺省）视为关闭。
+	// 布尔参数不做「非法即报错」处理，避免与 dns= 的严格校验口径不一致。
+	switch strings.ToLower(strings.TrimSpace(get("noredirect"))) {
+	case "1", "true", "yes", "on":
+		out.noRedirect = true
 	}
 	// 强制解析：逗号分隔的 域名:IP 或 域名:域名（后者按新 host 再解析）
 	for _, item := range []struct {
@@ -256,7 +266,7 @@ func validResolveTarget(target string) bool {
 
 // Empty 无任何请求级覆盖（此时才允许走共享缓存）。
 func (r ReqResolve) Empty() bool {
-	return len(r.dns)+len(r.dns4)+len(r.dns6)+len(r.resolve)+len(r.resolve4)+len(r.resolve6) == 0
+	return !r.noRedirect && len(r.dns)+len(r.dns4)+len(r.dns6)+len(r.resolve)+len(r.resolve4)+len(r.resolve6) == 0
 }
 
 // Servers 按栈名取本次生效的 DNS 服务器：stack 为 "ipv4"/"ipv6" 时优先取对应覆盖，
@@ -297,6 +307,10 @@ func (r ReqResolve) Override(host string, wantV6 bool) string {
 // （dns= 在前还是 dns6= 在前）把同一个请求拆成两条缓存。
 func (r ReqResolve) CacheKey() string {
 	var b strings.Builder
+	// 跳过重定向会改变响应（原始 3xx vs 最终响应），必须进缓存键，否则与默认请求串味。
+	if r.noRedirect {
+		b.WriteString(";noredirect=1")
+	}
 	for _, f := range []struct {
 		name string
 		vals []string
@@ -342,11 +356,16 @@ func (r ReqResolve) CacheKey() string {
 type reqResolveCtxKey struct{}
 
 // WithReqResolve 把请求级解析配置写进 context（空配置原样返回，零开销）。
+// noRedirect 同时写入 ssrf 的 skip 标记，供出站客户端的重定向策略读取。
 func WithReqResolve(ctx context.Context, r ReqResolve) context.Context {
 	if r.Empty() {
 		return ctx
 	}
-	return context.WithValue(ctx, reqResolveCtxKey{}, r)
+	ctx = context.WithValue(ctx, reqResolveCtxKey{}, r)
+	if r.noRedirect {
+		ctx = lemon_ssrf.WithSkipRedirect(ctx)
+	}
+	return ctx
 }
 
 // ReqResolveFromContext 取出请求级解析配置（零值 = 无覆盖）。

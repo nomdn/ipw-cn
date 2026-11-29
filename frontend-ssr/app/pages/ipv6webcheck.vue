@@ -162,7 +162,7 @@ onMounted(() => {
       </el-button>
     </div>
 
-    <AdvancedOptions ref="adv" />
+    <AdvancedOptions ref="adv" show-redirect />
 
     <div v-if="error" class="error-message">
       {{ error }}

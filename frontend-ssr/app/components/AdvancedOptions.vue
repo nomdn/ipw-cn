@@ -10,11 +10,14 @@ import { isIPv6 } from 'is-ip'
  *   单栈页里两者与 dns4=/dns6= 等价，双份输入框只会让人纠结该填哪个；
  *   tcping / speed 的前端两个栈是分开的页面，另一列的参数永远吃不到。
  * - dns / resolve 是双栈页的两栈通用兜底，dns4/dns6、resolve4/resolve6 非空时覆盖它们。
+ * - showRedirect 仅 HTTP 拨测页（detail/ssl/speed）开启：跳过重定向、返回原始 3xx；
+ *   dns/whois/tcping 等非 HTTP 页不该出现这个与解析无关的开关。
  *
  * 用法：
  *   <AdvancedOptions ref="adv" />                         双栈页（dns4/dns6 + resolve4/resolve6）
  *   <AdvancedOptions ref="adv" stack="ipv4" />            单栈页，只给 IPv4 一列
  *   <AdvancedOptions ref="adv" :show-resolve="false" />    仅 dns4/dns6（dns、whois 页不支持强制解析）
+ *   <AdvancedOptions ref="adv" show-redirect />            HTTP 拨测页，额外显示跳过重定向开关
  *
  * 页面里取参数：
  *   withQuery(baseUrl, adv.value?.query() ?? {})
@@ -25,8 +28,10 @@ const props = withDefaults(
     showResolve?: boolean
     /** 只显示某一栈的配置项；单栈页面（tcping / speed 的 v4、v6 页）传，双栈页面不传 */
     stack?: 'ipv4' | 'ipv6' | ''
+    /** 是否显示「跳过重定向」开关；仅 HTTP 拨测页（detail/ssl/speed）传 true */
+    showRedirect?: boolean
   }>(),
-  { showResolve: true, stack: '' },
+  { showResolve: true, stack: '', showRedirect: false },
 )
 
 const expanded = ref(false)
@@ -38,6 +43,8 @@ const dns6 = ref('')
 const resolve = ref('')
 const resolve4 = ref('')
 const resolve6 = ref('')
+/** 跳过 HTTP 重定向：返回原始 3xx 而非跟随后的终点 */
+const noRedirect = ref(false)
 
 /** 域名 HOST 判定：含点、标签为字母数字/连字符/下划线（宽松匹配，畸形值交给后端报错） */
 const DOMAIN_RE = /^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)+$/i
@@ -105,6 +112,7 @@ function query(): Record<string, string> {
     if (resolve4.value.trim()) q.resolve4 = resolve4.value.trim()
     if (resolve6.value.trim()) q.resolve6 = resolve6.value.trim()
   }
+  if (props.showRedirect && noRedirect.value) q.noredirect = '1'
   return q
 }
 
@@ -120,6 +128,14 @@ defineExpose({ query })
     </button>
 
     <div v-if="expanded" class="adv__body">
+      <!-- 跳过重定向：HTTP 拨测专用，返回原始 3xx（含 Location）而非跟随后的终点 -->
+      <div v-if="showRedirect" class="adv__field adv__field--wide">
+        <label class="adv__check">
+          <input v-model="noRedirect" type="checkbox" />
+          <span>跳过重定向（返回原始 3xx，不跟随跳转）</span>
+        </label>
+      </div>
+
       <!-- 两栈通用的 DNS 服务器（dns4/dns6 非空时覆盖它）。仅双栈页显示：
            单栈页里 dns= 与 dns4=/dns6= 对该栈请求效果等价（后端按栈取值），
            再给一个"两栈通用"行只会让人纠结该填哪个 —— 单栈只留对应栈那一列。 -->
@@ -244,6 +260,20 @@ defineExpose({ query })
   margin-bottom: 0.25rem;
   font-size: 0.78rem;
   color: var(--el-text-color-secondary, #909399);
+}
+
+.adv__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--el-text-color-regular, #606266);
+  cursor: pointer;
+}
+
+.adv__check input {
+  margin: 0;
+  accent-color: var(--el-color-primary, #299764);
 }
 
 .adv__hint {

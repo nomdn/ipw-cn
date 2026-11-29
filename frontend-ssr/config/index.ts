@@ -10,10 +10,12 @@ const config = {
     siteUrl: "https://nipw.cn/",
     // 静态资产加速域（备案域名经国内 CDN 回源 Cloudflare，缓存策略见 public/_headers）。
     // _nuxt 构建产物与 public/ 资产引用都指到这里；主域名 nipw.cn 上的同路径资源仍随
-    // Worker 部署保留，加速域故障时可回退直连。末尾不带斜杠（拼接处各自处理）。
+    // Worker 部署保留，加速域故障时可回退直连。
+    // 尾斜杠在这里一次收口（消费点都是裸拼，双斜杠会让 CDN 缓存 miss 或 404）；
+    // 留空则保持空串回退同源直连。
     // 注意：它是 config 里的 https URL，nuxt.config 的 extractDomains 会自动把它
     // 收进 CSP script-src / connect-src 白名单，无需另改安全头。
-    assetOrigin: "https://static.wsmdn.top",
+    assetOrigin: "https://static.wsmdn.top".replace(/\/+$/, ''),
     // 站点名称：用于页面标题 / 描述 / 页脚品牌展示
     siteName: "柠檬味ipw.cn",
     // 是否启用前端内置中间件（server/routes/middleware/[...slug].get.ts 本地转发）。

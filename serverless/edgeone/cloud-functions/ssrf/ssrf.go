@@ -25,6 +25,16 @@ type contextKey string
 // 在上下文中缓存校验通过的 IP，避免 DialContext 中重复 DNS 查询。
 const validatedIPsKey contextKey = "ssrf_validated_ips"
 
+// skipRedirectKey 标记本次出站请求跳过 HTTP 重定向（请求级，经 ctx 传递）。
+// 拨测需要看到目标原始 3xx 响应（而非跟随后的终点）时由上层写入。
+const skipRedirectKey contextKey = "ssrf_skip_redirect"
+
+// WithSkipRedirect 标记该请求跳过重定向：SecureCheckRedirect 遇到此标记时
+// 返回 http.ErrUseLastResponse，net/http 会把 3xx 原样交还调用方（不跟随、不报错）。
+func WithSkipRedirect(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skipRedirectKey, true)
+}
+
 // ValidatedIPsKey returns the context key used to store validated IPs.
 // ValidatedIPsKey 返回用于存储校验通过 IP 的上下文键。
 func ValidatedIPsKey() contextKey {
@@ -180,11 +190,18 @@ func ValidateOutboundTarget(ctx context.Context, targetURL string) (context.Cont
 // 是否指向私有/内部 IP 段，同时限制重定向深度。
 // 这阻止攻击者通过链式重定向最终到达私有 IP。
 func SecureCheckRedirect(req *http.Request, via []*http.Request) error {
-	if !blockPrivateIPs {
-		return nil
-	}
 	if req == nil || req.URL == nil {
 		return fmt.Errorf("invalid redirect target")
+	}
+	// 请求级跳过重定向：net/http 对 ErrUseLastResponse 特殊处理——不报错、把当前
+	// 3xx 响应原样返回给调用方（含 Location 头）。此时不再做重定向目标的 SSRF 校验：
+	// 反正不跟随、不会向目标发起连接，无 SSRF 风险；校验的是「即将跳转的目标」，
+	// 跳过去都省了就没必要解析校验它（也避免自定义 DNS 解析失败误伤 3xx 读取）。
+	if v, _ := req.Context().Value(skipRedirectKey).(bool); v {
+		return http.ErrUseLastResponse
+	}
+	if !blockPrivateIPs {
+		return nil
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return fmt.Errorf("invalid redirect scheme: %s", req.URL.Scheme)

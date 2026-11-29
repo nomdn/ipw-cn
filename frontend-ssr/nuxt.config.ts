@@ -131,7 +131,10 @@ export default defineNuxtConfig({
         // 预热静态资产加速域的握手。crossorigin 必须带：_nuxt 的脚本按 module
         // （CORS 模式）加载，不带它预热出的连接真正的请求用不上。样式表虽是
         // no-cors，但脚本连接复用价值更大，共用这一条即可。
-        { rel: 'preconnect', href: config.assetOrigin, crossorigin: 'anonymous' },
+        // assetOrigin 留空（回退同源直连）时不输出空 href 的 preconnect 标签。
+        ...(config.assetOrigin
+          ? [{ rel: 'preconnect', href: config.assetOrigin, crossorigin: 'anonymous' } as const]
+          : []),
         // preconnect 三个 IP 探测源站。crossorigin 不能省：$fetch 走 fetch() 的跨域
         // （CORS）模式，不带它预热出来的是 no-cors 连接，真正的 fetch 用不上、还得重连。
         ...ipProbeOrigins.map((href) => ({
