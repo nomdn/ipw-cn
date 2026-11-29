@@ -82,12 +82,12 @@ func otaAssetNames() []string {
 	// GOARCH=arm 时无法在运行时区分 GOARM（armv7/armv6），依次尝试
 	if runtime.GOOS == "linux" && arch == "arm" {
 		return []string{
-			"middleware-go-linux-armv7",
-			"middleware-go-linux-armv6",
-			"middleware-go-linux-arm",
+			"middleware-plus-linux-armv7",
+			"middleware-plus-linux-armv6",
+			"middleware-plus-linux-arm",
 		}
 	}
-	return []string{fmt.Sprintf("middleware-go-%s-%s%s", runtime.GOOS, arch, suffix)}
+	return []string{fmt.Sprintf("middleware-plus-%s-%s%s", runtime.GOOS, arch, suffix)}
 }
 
 // compareVersion 比较版本号：latest > current 返回正数，相等返回 0，否则返回负数；
@@ -169,7 +169,7 @@ func fetchLatestRelease() (*otaRelease, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "middleware-go-ota")
+	req.Header.Set("User-Agent", "middleware-plus-ota")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

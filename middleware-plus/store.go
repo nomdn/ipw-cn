@@ -112,7 +112,53 @@ func newStore(db *sql.DB, driver string) *Store {
 		stats:  make(map[string]StatsItem),
 	}
 	s.load()
+	s.startPruneLoop()
 	return s
+}
+
+// 内存缓存的保留策略：数据库是唯一的长期存储，内存只是为了让查询不用每次都打数据库。
+// 不加上限的话，stats（按 节点 × 接口 × 分钟 桶）与 probes（每条拨测明细）随进程运行时长
+// 无限增长，而 admin 仪表盘（buildSnapshot，见 admin_ws.go）每隔几秒就要对这两个集合做一次
+// 全量线性扫描 —— 内存和 CPU 都会随运行时间与上报量同时恶化，长期部署有 OOM/CPU 耗尽风险。
+const (
+	statsRetentionHours  = 24 * 7 // 内存里的分钟桶最多留 7 天；更早的数据仍在数据库，只是不再参与内存查询
+	probesRetentionLimit = 20000 // 内存里的拨测明细最多留这么多条（按时间倒序用于仪表盘，这个量级足够）
+)
+
+// prune 收紧内存缓存到上面的保留策略内，不影响数据库。
+func (s *Store) prune() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.stats) > 0 {
+		cutoff := time.Now().UTC().Add(-statsRetentionHours*time.Hour).Unix() / 60
+		for k, v := range s.stats {
+			if v.Minute < cutoff {
+				delete(s.stats, k)
+			}
+		}
+	}
+	if len(s.probes) > probesRetentionLimit {
+		// probes 基本按上报顺序追加（大致递增），但上报本身可能乱序到达——
+		// 排序后再截断，确保"保留下来的确实是最新的"这个承诺站得住。
+		sort.Slice(s.probes, func(i, j int) bool { return s.probes[i].CreatedAt.Before(s.probes[j].CreatedAt.Time) })
+		drop := len(s.probes) - probesRetentionLimit
+		trimmed := make([]ProbeItem, probesRetentionLimit)
+		copy(trimmed, s.probes[drop:])
+		s.probes = trimmed
+	}
+}
+
+// startPruneLoop 周期性调用 prune（见其注释）。进程生命周期内常驻，与 maintenanceLoop 等
+// 其他后台循环同模式，不需要显式停止。
+func (s *Store) startPruneLoop() {
+	go func() {
+		ticker := time.NewTicker(10 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			s.prune()
+		}
+	}()
 }
 
 func statKey(m StatsItem) string {

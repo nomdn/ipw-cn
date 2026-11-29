@@ -170,7 +170,7 @@ async function getUserIP() {
   return userIP.value
 }
 
-const { data: page, error } = await useAsyncData('dnssec-page', () =>
+const { data: page } = await useAsyncData('dnssec-page', () =>
   $fetch('/api/markdown/dnssec')
 )
 const doc = page.value;
@@ -262,7 +262,7 @@ const doc = page.value;
       </table>
     </div>
 
-    <div class="markdown">
+    <div v-if="doc" class="markdown">
       <div v-html="doc"></div>
     </div>
 

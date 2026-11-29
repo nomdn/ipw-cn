@@ -1,5 +1,10 @@
-import { brotliCompressSync, gzipSync, constants } from 'node:zlib'
+import { constants } from 'node:zlib'
+import { brotliCompress, gzip } from 'node:zlib'
+import { promisify } from 'node:util'
 import type { NitroApp } from 'nitro/types'
+
+const brotliCompressAsync = promisify(brotliCompress)
+const gzipAsync = promisify(gzip)
 
 /**
  * SSR HTML 压缩。
@@ -30,7 +35,7 @@ import type { NitroApp } from 'nitro/types'
  * 教训：凡「每请求现压」的同步压缩都要显式指定质量，别吃库默认值。
  */
 export default defineNitroPlugin((nitroApp: NitroApp) => {
-  nitroApp.hooks.hook('render:response', (response, { event }) => {
+  nitroApp.hooks.hook('render:response', async (response, { event }) => {
     const headers = (response.headers ??= {})
     const type = String(
       headers['content-type'] ?? event.node.res.getHeader('content-type') ?? '',
@@ -58,12 +63,12 @@ export default defineNitroPlugin((nitroApp: NitroApp) => {
     const accept = String(event.node.req.headers['accept-encoding'] ?? '')
     let encoding: 'br' | 'gzip'
     if (/\bbr\b/.test(accept)) {
-      response.body = brotliCompressSync(Buffer.from(response.body), {
+      response.body = await brotliCompressAsync(Buffer.from(response.body), {
         params: { [constants.BROTLI_PARAM_QUALITY]: 4 },
       })
       encoding = 'br'
     } else if (/\bgzip\b/.test(accept)) {
-      response.body = gzipSync(Buffer.from(response.body))
+      response.body = await gzipAsync(Buffer.from(response.body))
       encoding = 'gzip'
     } else {
       return

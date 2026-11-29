@@ -416,11 +416,7 @@ func wsHandleProbe(c *websocket.Conn, data json.RawMessage) {
 		Status    int             `json:"status"`
 		Body      json.RawMessage `json:"body"`
 	}{req.RequestID, status, nil}
-	if json.Valid(mustMarshal(body)) {
-		payload.Body = mustMarshal(body)
-	} else {
-		payload.Body, _ = json.Marshal(string(mustMarshal(body)))
-	}
+	payload.Body = mustMarshal(body)
 	wsSend(c, wsMsg{Type: "probe_result", Data: wsRaw(payload)})
 }
 

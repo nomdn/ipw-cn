@@ -6,7 +6,7 @@ const { data: pageDoc } = await useAsyncData('location-page-doc', () =>
 const doc = pageDoc.value
 
 import { ogImageMeta, siteUrl } from '../../utils/seo'
-import { ref, onMounted, computed, nextTick, watch } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, nextTick, watch } from 'vue';
 import { isIPv6 } from 'is-ip';
 import {config} from '../../config/index';
 import { useMiddlewareFetch } from '../../utils/middleware';
@@ -136,6 +136,10 @@ const mapPoints = computed(() => {
   return pts
 })
 
+// hasLocationResult 是否已拿到任意一个数据源的归属地结果——查询前 IPLocation 为空对象（真值），
+// 用它而不是 IPLocation 本身做 v-if，结果表格才会在首次查询完成前保持隐藏。
+const hasLocationResult = computed(() => Object.keys(IPLocation.value || {}).length > 0)
+
 let leafletModule: any = null
 async function renderLocationMap() {
   if (!import.meta.client || !mapPoints.value.length || !mapContainer.value) return
@@ -245,6 +249,20 @@ onMounted(async () => {
 
   }
 });
+
+// 组件卸载时销毁 Leaflet 实例：Leaflet 会在地图容器及 window 上挂 resize/pointer/wheel 等
+// 监听，SPA 内导航离开 /location 时 Vue 只会卸载 DOM，不会主动调用 Leaflet 自己的清理，
+// 不手动 remove() 会让这些监听和地图引用一直挂在已分离的 DOM 节点上，造成内存泄漏。
+onBeforeUnmount(() => {
+  if (markerGroup) {
+    markerGroup.remove()
+    markerGroup = null
+  }
+  if (mapInstance) {
+    mapInstance.remove()
+    mapInstance = null
+  }
+})
 </script>
 <template>
   <div class="title">
@@ -276,7 +294,7 @@ onMounted(async () => {
       <div class="ip-info" style="height: 40px;">
         <b>IP</b>&nbsp;<span>{{ ipAddress }}</span>
       </div>
-      <div v-if="IPLocation" class="result-section">
+      <div v-if="hasLocationResult" class="result-section">
           <table class="result-table">
             <tbody>
               <tr v-if="IPLocation.lemondb && (IPLocation.lemondb.country || IPLocation.lemondb.administrative_area || IPLocation.lemondb.city)">

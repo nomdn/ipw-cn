@@ -57,20 +57,46 @@ func resolveDSN(dbType, dsn string) string {
 	return filepath.Join(dir, "middleware-plus.db")
 }
 
+// applySQLitePragmas 给 sqlite 文件 DSN 补并发相关的 pragma：
+//   - journal_mode=WAL：允许一个写事务与若干并发读事务共存。默认的 rollback-journal 模式下
+//     写会独占整个库，读写互斥；不加它的话，不管连接池开多大，读写照样全部排队串行。
+//   - busy_timeout：另一个连接正持有写锁时等一会儿重试，而不是立刻报 "database is locked"
+//     （热点路径上的 N+1 查询越多，命中这个错误的概率越高）。
+// ":memory:" 没有文件锁/多进程并发这些问题，也不支持 WAL，跳过。
+func applySQLitePragmas(dsn string) string {
+	if dsn == ":memory:" || strings.Contains(dsn, "_pragma=") {
+		return dsn
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	return dsn + sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+}
+
 // openDB 连接数据库并建表。失败返回 error，由调用方决定是否致命。
 func openDB() (*sql.DB, string, error) {
 	// readConfig 已按 env DB_TYPE/DB_DSN > setting.json db-type/db-dsn 填好全局变量。
 	typ := DB_TYPE
 	driver := dbDriver(typ)
 	dsn := resolveDSN(typ, DB_DSN)
+	if driver == "sqlite" {
+		dsn = applySQLitePragmas(dsn)
+	}
 
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, driver, fmt.Errorf("open %s: %w", driver, err)
 	}
-	// SQLite 用单连接避免 ":memory:" 与锁竞争；MySQL/PG 走连接池。
+	// SQLite：":memory:" 的数据只存在单个连接里，多连接各看各的空库，必须单连接；
+	// 文件库配上 WAL 后可以放开到少量并发连接（仍远小于 mysql/pg 的池规模），
+	// 否则 WAL 本身允许的"写的同时读"在 database/sql 这层也会被单连接重新压成串行。
 	if driver == "sqlite" {
-		db.SetMaxOpenConns(1)
+		if dsn == ":memory:" {
+			db.SetMaxOpenConns(1)
+		} else {
+			db.SetMaxOpenConns(4)
+		}
 	}
 	db.SetConnMaxLifetime(time.Hour)
 

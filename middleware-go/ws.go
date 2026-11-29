@@ -68,6 +68,9 @@ type wsServer struct {
 
 	probeMu   sync.Mutex
 	probeWait map[string]chan wsProbeResult
+	// probeNode 记录 reqID → nodeID，供连接被替换/判定断开时快速失败其名下在途探测，
+	// 不必干等到 RequestProbe 的超时才发现对端早就换人/没了。
+	probeNode map[string]string
 
 	// 统计
 	statMu    sync.Mutex
@@ -80,7 +83,26 @@ func newWSServer() *wsServer {
 	return &wsServer{
 		peers:     make(map[string]*wsPeer),
 		probeWait: make(map[string]chan wsProbeResult),
+		probeNode: make(map[string]string),
 		startedAt: time.Now(),
+	}
+}
+
+// failPending 让挂在 nodeID 名下、仍在等待 probe_result 的请求立即失败，而不是干等到
+// RequestProbe 的超时。连接被新连接替换、被判定空闲、或读循环退出时调用：旧连接不会再
+// 收到 probe_result，继续等待只是白白占用调用方的 HTTP 客户端与 goroutine 到超时。
+func (s *wsServer) failPending(nodeID, reason string) {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	for reqID, nid := range s.probeNode {
+		if nid != nodeID {
+			continue
+		}
+		if ch, ok := s.probeWait[reqID]; ok {
+			delete(s.probeWait, reqID)
+			delete(s.probeNode, reqID)
+			ch <- wsProbeResult{RequestID: reqID, Error: reason}
+		}
 	}
 }
 
@@ -135,8 +157,12 @@ func (s *wsServer) Handler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			// 注册 key 校验：节点配置了 wsKeys[节点id] 就必须传对 key，否则 401 并断开；
-			// 未配置 key 的节点（开放）无需传 key
-			if expected := lookupWSKey(reg.NodeID); expected != "" && reg.Key != expected {
+			// 未配置 key 的节点（开放）无需传 key —— 但这意味着任何人都能用这个 nodeId 注册，
+			// 顶替/冒充该节点身份，运营侧应当看到明确告警而不是静默放行。
+			expected := lookupWSKey(reg.NodeID)
+			if expected == "" {
+				log.Printf("[ws] WARN node %s has no ws-keys entry configured, accepting unauthenticated registration (anyone can claim this nodeId)", reg.NodeID)
+			} else if reg.Key != expected {
 				log.Printf("[ws] AUTH FAILED for node %s: invalid key", reg.NodeID)
 				s.sendJSON(c, wsMessage{Type: "register_error", Data: mustRaw(struct {
 					Code    int    `json:"code"`
@@ -149,11 +175,18 @@ func (s *wsServer) Handler(w http.ResponseWriter, r *http.Request) {
 			peer.id = reg.NodeID
 			s.mu.Lock()
 			// 同 id 新连接替换旧连接（旧连接由读循环自然退出）
+			replaced := false
 			if old, ok := s.peers[reg.NodeID]; ok && old.conn != c {
 				old.conn.Close(websocket.StatusPolicyViolation, "replaced by new connection")
+				replaced = true
 			}
 			s.peers[reg.NodeID] = peer
 			s.mu.Unlock()
+			if replaced {
+				// 旧连接名下还在等 probe_result 的请求没必要陪它一起等满超时——
+				// 新连接已经顶替上线，旧连接的应答永远不会再来了。
+				s.failPending(reg.NodeID, "ws connection replaced by new connection")
+			}
 			log.Printf("[ws] node registered: %s", reg.NodeID)
 			s.sendJSON(c, wsMessage{Type: "register_ok", NodeID: reg.NodeID, TS: time.Now().Unix(), Data: mustRaw(struct {
 				Heartbeat int `json:"heartbeatSeconds"`
@@ -206,6 +239,8 @@ func (s *wsServer) Handler(w http.ResponseWriter, r *http.Request) {
 			delete(s.peers, peer.id)
 		}
 		s.mu.Unlock()
+		// 读循环退出：这条连接名下在途的探测永远不会再收到应答，立即失败而不是等满超时
+		s.failPending(peer.id, "ws connection closed")
 	}
 }
 
@@ -229,10 +264,12 @@ func (s *wsServer) RequestProbe(nodeID, apiType, raw string, query map[string]st
 	ch := make(chan wsProbeResult, 1)
 	s.probeMu.Lock()
 	s.probeWait[reqID] = ch
+	s.probeNode[reqID] = nodeID
 	s.probeMu.Unlock()
 	defer func() {
 		s.probeMu.Lock()
 		delete(s.probeWait, reqID)
+		delete(s.probeNode, reqID)
 		s.probeMu.Unlock()
 	}()
 

@@ -22,6 +22,10 @@ const (
 // nodeOnlineWindowMs HTTP 节点「最近活动」的有效期。
 const nodeOnlineWindowMs int64 = 5 * 60 * 1000
 
+// nodeAttemptStaleMs 超过这么久没有任何转发尝试，就认为这个节点 id 已经不再使用，
+// 清理 nodeAttempts 里对应的条目（见 recordNodeAttempt）。
+const nodeAttemptStaleMs int64 = 24 * 60 * 60 * 1000
+
 // nodeAttempt 记录 HTTP 节点最近一次转发的成败（unix 毫秒）。
 type nodeAttempt struct {
 	lastTry int64 // 最后一次尝试，无论成败
@@ -48,6 +52,16 @@ func recordNodeAttempt(nodeID string, ok bool) {
 	a.lastTry = now
 	if ok {
 		a.lastOK = now
+	}
+	// 顺带清理长期不再出现的节点 id（节点被删除/改名后，旧 id 不会再有转发请求经过
+	// 这里，但条目会一直留着）。只在条目数明显超出任何合理节点池规模时才扫描一次，
+	// 阈值足够大，不会误删仍在用、只是暂时安静的节点。
+	if len(nodeAttempts) > 1000 {
+		for id, att := range nodeAttempts {
+			if now-att.lastTry > nodeAttemptStaleMs {
+				delete(nodeAttempts, id)
+			}
+		}
 	}
 	nodeAttemptMu.Unlock()
 }

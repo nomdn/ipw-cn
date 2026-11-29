@@ -153,17 +153,39 @@ var appDBDriver string
 
 func nowMillis() int64 { return time.Now().UnixMilli() }
 
-// lookupNodeToken 从库里按 id 取两类明文 token；库里没有该节点返回 ok=false。
+// lookupNodeToken 查两类明文 token。
+//
+// 优先查内存缓存（API_KEYS / WS_KEYS，由 applyNodes 在每次节点库变动——新增/更新节点、
+// 启动加载——后立即重建，与库内容同步），不再对数据库做一次往返查询。这条路径在
+// middlewareHandler 的每一次转发请求上都会被调用（经 lookupAPIKey/lookupWSKey），
+// 改成查内存前，等于每转发一次请求就打一次库，而节点池本身改动很少、又已经维护着
+// 这份内存缓存，查库是纯粹多余的 N+1。
+// ok 用于区分「这是个已知节点，只是没配 token」与「压根没听过这个 id」：
+// 内存 key 表里查不到时，再查一遍节点池（含协议栈池与归属地池）确认节点是否存在。
 func lookupNodeToken(id string) (apiToken, wsKey string, ok bool) {
-	if appDB == nil || id == "" {
+	if id == "" {
 		return "", "", false
 	}
-	var a, w sql.NullString
-	err := appDB.QueryRow(q(appDBDriver, `SELECT api_token, ws_key FROM nodes WHERE id = ?`), id).Scan(&a, &w)
-	if err != nil {
-		return "", "", false
+	if token, hit := API_KEYS[id]; hit {
+		apiToken, ok = token, true
 	}
-	return a.String, w.String, true
+	if key, hit := WS_KEYS[id]; hit {
+		wsKey, ok = key, true
+	}
+	if ok {
+		return apiToken, wsKey, true
+	}
+	for _, n := range flattenStack(API_BASE_URLS) {
+		if n.ID == id {
+			return "", "", true
+		}
+	}
+	for _, n := range IP_LOCATION_APIS {
+		if n.ID == id {
+			return "", "", true
+		}
+	}
+	return "", "", false
 }
 
 // allNodeTargets 列出全部节点（库优先，库为空才退回 setting.json 节点池），按 id 去重。

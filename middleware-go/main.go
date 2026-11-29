@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -225,12 +226,14 @@ func keysOf(m map[string]string) []string {
 
 // fetchURL 发起上游 GET 请求，返回上游原始状态码与响应 body。
 // 仅网络层错误（连接失败/超时/读失败）返回 error；上游任何 HTTP 状态码都原样透传，不包装成 500。
-func fetchURL(target string, headers map[string]string, query url.Values) (int, []byte, error) {
+// ctx 绑定到入站请求（c.RequestCtx()）：服务端优雅停机或请求被取消时，上游调用也会跟着取消，
+// 不会在客户端早已放弃后仍然占着一个 goroutine 和一条上游连接空等到 HTTP_CLIENT 的超时。
+func fetchURL(ctx context.Context, target string, headers map[string]string, query url.Values) (int, []byte, error) {
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
 
-	req, err := http.NewRequest(http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -253,7 +256,7 @@ func fetchURL(target string, headers map[string]string, query url.Values) (int, 
 
 // forwardUpstream 转发上游结果：网络层错误返回 502，上游任意状态码与 body 原样透传
 func forwardUpstream(c fiber.Ctx, apiBaseUrl string, target string, headers map[string]string, query url.Values) error {
-	status, data, err := fetchURL(target, headers, query)
+	status, data, err := fetchURL(c.RequestCtx(), target, headers, query)
 	if err != nil {
 		log.Printf("Error fetching from %s: %v", apiBaseUrl, err)
 		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{

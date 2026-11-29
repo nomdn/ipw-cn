@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -143,6 +144,80 @@ func parseJWT(token string) (jwtClaims, error) {
 }
 
 // loginHandler POST /admin/login —— 公开接口，校验账号密码后签发 token。
+//
+// /admin/login 故意不受 main.go 里的通用限流约束（避免仪表盘自身的刷新请求被误伤），
+// 但这意味着裸的 bcrypt 比对之外没有任何针对"猜密码"的防护。这里加一个独立的失败计数/
+// 锁定：同一 (来源 IP, 用户名) 组合连续失败达到上限后锁定一段时间，期间直接拒绝、不再碰
+// bcrypt（bcrypt 本身的计算成本只能拖慢单次尝试，拖不住长时间的低速持续尝试）。
+const (
+	loginMaxFailures   = 5
+	loginLockoutWindow = 15 * time.Minute
+)
+
+type loginAttempt struct {
+	count       int
+	lastFailure time.Time
+	lockedUntil time.Time
+}
+
+var (
+	loginAttemptsMu sync.Mutex
+	loginAttempts   = map[string]*loginAttempt{}
+)
+
+func loginKey(c fiber.Ctx, username string) string {
+	return c.IP() + "|" + strings.ToLower(strings.TrimSpace(username))
+}
+
+// checkLoginLocked 返回该 key 是否仍在锁定期内，以及剩余时长。
+func checkLoginLocked(key string) (bool, time.Duration) {
+	loginAttemptsMu.Lock()
+	defer loginAttemptsMu.Unlock()
+	a, ok := loginAttempts[key]
+	if !ok || a.lockedUntil.IsZero() {
+		return false, 0
+	}
+	remain := time.Until(a.lockedUntil)
+	if remain <= 0 {
+		delete(loginAttempts, key) // 锁定期已过，清空重新计数
+		return false, 0
+	}
+	return true, remain
+}
+
+// recordLoginFailure 记一次失败：超过 loginLockoutWindow 没有新失败则重新起计（滑动窗口），
+// 达到 loginMaxFailures 后锁定 loginLockoutWindow。
+func recordLoginFailure(key string) {
+	loginAttemptsMu.Lock()
+	defer loginAttemptsMu.Unlock()
+	now := time.Now()
+	a, ok := loginAttempts[key]
+	if !ok || now.Sub(a.lastFailure) > loginLockoutWindow {
+		a = &loginAttempt{}
+		loginAttempts[key] = a
+	}
+	a.count++
+	a.lastFailure = now
+	if a.count >= loginMaxFailures {
+		a.lockedUntil = now.Add(loginLockoutWindow)
+	}
+	// 顺带清掉早已过期、且从未触发锁定的陈旧条目，避免 map 随乱试的用户名无限增长
+	if len(loginAttempts) > 10000 {
+		for k, v := range loginAttempts {
+			if v.lockedUntil.IsZero() && now.Sub(v.lastFailure) > loginLockoutWindow {
+				delete(loginAttempts, k)
+			}
+		}
+	}
+}
+
+// clearLoginFailures 登录成功后清空该 key 的失败计数。
+func clearLoginFailures(key string) {
+	loginAttemptsMu.Lock()
+	delete(loginAttempts, key)
+	loginAttemptsMu.Unlock()
+}
+
 func loginHandler(c fiber.Ctx) error {
 	var req struct {
 		Username string `json:"username"`
@@ -151,9 +226,17 @@ func loginHandler(c fiber.Ctx) error {
 	if err := json.Unmarshal(c.Body(), &req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
 	}
+	key := loginKey(c, req.Username)
+	if locked, remain := checkLoginLocked(key); locked {
+		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+			"error": fmt.Sprintf("too many failed login attempts, try again in %d seconds", int(remain.Seconds())+1),
+		})
+	}
 	if !verifyUser(appDB, req.Username, req.Password) {
+		recordLoginFailure(key)
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid username or password"})
 	}
+	clearLoginFailures(key)
 	token, err := signJWT(req.Username)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "sign token failed"})

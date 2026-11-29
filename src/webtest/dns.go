@@ -19,6 +19,11 @@ import (
 )
 
 var (
+	// dnsServersMu 保护 dnsServers / dnssecServers：两者可在运行时被配置 PATCH / WS /
+	// 远端托管配置并发写入（见 SetDNSServer / SetDNSSecServer），同时又被每一次 DNS/DNSSEC
+	// 拨测 goroutine 并发读取（queryDNS）。不加锁时对 slice 变量的并发读写是数据竞争，
+	// 可能读到长度/指针不一致的"撕裂"切片，详见 go test -race。
+	dnsServersMu sync.RWMutex
 	// dnsServers 普通 DNS 查询服务器列表（主从：第一个为主，主失败自动切换后续从服务器）
 	dnsServers = []string{"119.28.28.28:53"}
 	// dnssecServers DNSSEC 专用服务器列表：默认内置实测支持 DO 位的境外解析器
@@ -31,15 +36,32 @@ var (
 // 每项支持 "ip:port"（UDP）或 DoH URL http(s)://...
 func SetDNSServer(server string) {
 	if list := validServers(splitServers(server)); len(list) > 0 {
+		dnsServersMu.Lock()
 		dnsServers = list
+		dnsServersMu.Unlock()
 	}
 }
 
 // SetDNSSecServer 设置DNSSEC专用DNS服务器（逗号分隔主从；留空 = 沿用 dns-server 配置）
 func SetDNSSecServer(server string) {
 	if list := validServers(splitServers(server)); len(list) > 0 {
+		dnsServersMu.Lock()
 		dnssecServers = list
+		dnsServersMu.Unlock()
 	}
+}
+
+// getDNSServers / getDNSSecServers 并发安全地读取当前生效的服务器列表快照。
+func getDNSServers() []string {
+	dnsServersMu.RLock()
+	defer dnsServersMu.RUnlock()
+	return dnsServers
+}
+
+func getDNSSecServers() []string {
+	dnsServersMu.RLock()
+	defer dnsServersMu.RUnlock()
+	return dnssecServers
 }
 
 // splitServers 逗号分隔解析为地址列表（去空白、去空项）
@@ -330,7 +352,7 @@ func ReqResolveFromContext(ctx context.Context) ReqResolve {
 // queryDNS 普通 DNS 查询：使用配置的 dns-server（主从 failover，见 queryWithServers）。
 // resolveTyped 未收到请求级 servers 时走这里。
 func queryDNS(msg *dns.Msg) (*dns.Msg, error) {
-	return queryWithServers(msg, dnsServers)
+	return queryWithServers(msg, getDNSServers())
 }
 
 // queryWithServers 依次尝试服务器列表，主失败切从

@@ -636,6 +636,13 @@ func main() {
 	})
 
 	// 上报收集：POST /report 落库。注册在限流中间件之前，不受转发口限流约束。
+	// 正因为不受限流约束，REPORT_TOKEN 留空时这个口子对公网完全开放：
+	// 任何人都能无限次 POST 任意体量的 stats/probes，直接撑大内存与数据库。
+	// reportHandler 自己对单次 payload 的条目数做了上限（见 report.go），这里只负责
+	// 把"没设置鉴权令牌"这件事大声吼出来，而不是在日志里悄无声息地放行。
+	if strings.TrimSpace(os.Getenv("REPORT_TOKEN")) == "" {
+		log.Printf("[middleware] WARN REPORT_TOKEN is not set: POST /report is open to anyone on the network with no rate limit")
+	}
 	initReport(newStore(db, appDBDriver))
 	app.Post("/report", reportHandler)
 

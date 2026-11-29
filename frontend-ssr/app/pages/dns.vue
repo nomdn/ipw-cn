@@ -187,7 +187,7 @@ onMounted(() => {
   }
   getUserIP()
 })
-const { data: page, error } = await useAsyncData('dns-page', () =>
+const { data: page } = await useAsyncData('dns-page', () =>
   $fetch('/api/markdown/dns')
 )
 const doc = page.value;
@@ -291,7 +291,7 @@ const doc = page.value;
 
         访客IP: {{userIP }}，您的网络 {{ isIPv6(userIP) ? 'IPv6' : 'IPv4'}} 访问优先<br/>
     </blockquote>
-    <div class="markdown">
+    <div v-if="doc" class="markdown">
       <div v-html="doc"></div>
     </div>
     </div>

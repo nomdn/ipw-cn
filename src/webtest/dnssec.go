@@ -41,7 +41,7 @@ var defaultDOCapableServers = []string{
 // queryDNSSEC DNSSEC 查询：走内置 DO 友好列表（或 dnssec-server 配置，配置优先），
 // 由 queryWithServers 的主从 failover 保证可用性。
 func queryDNSSEC(msg *dns.Msg) (*dns.Msg, error) {
-	return queryWithServers(msg, dnssecServers)
+	return queryWithServers(msg, getDNSSecServers())
 }
 
 // DNSSECResult 包含 DNSSEC 验证的结果

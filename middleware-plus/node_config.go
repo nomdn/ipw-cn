@@ -78,10 +78,22 @@ type nodeTarget struct {
 	WS       bool
 }
 
-// findNodeTarget 按标识取节点：库里优先，其次 setting.json / 环境变量里的节点池。
+// findNodeTarget 按标识取节点：先查内存节点池（API_BASE_URLS / IP_LOCATION_APIS，
+// applyNodes 在节点库每次变动后立即重建，与库同步），查不到再退回直接查库——
+// 这样管理端的配置/运维指令分发不会对每个节点 id 都触发一次数据库往返。
 func findNodeTarget(id string) (nodeTarget, bool) {
 	if id == "" {
 		return nodeTarget{}, false
+	}
+	for _, n := range flattenStack(API_BASE_URLS) {
+		if n.ID == id {
+			return nodeTarget{ID: n.ID, Label: n.Label, URL: n.URL, APIToken: lookupAPIKey(id), WS: bool(n.WS)}, true
+		}
+	}
+	for _, n := range IP_LOCATION_APIS {
+		if n.ID == id {
+			return nodeTarget{ID: n.ID, Label: n.Label, URL: n.URL, APIToken: lookupAPIKey(id), WS: bool(n.WS)}, true
+		}
 	}
 	if appDB != nil {
 		var t nodeTarget
@@ -92,16 +104,6 @@ func findNodeTarget(id string) (nodeTarget, bool) {
 		if err == nil {
 			t.WS = ws != 0
 			return t, true
-		}
-	}
-	for _, n := range flattenStack(API_BASE_URLS) {
-		if n.ID == id {
-			return nodeTarget{ID: n.ID, Label: n.Label, URL: n.URL, APIToken: lookupAPIKey(id), WS: bool(n.WS)}, true
-		}
-	}
-	for _, n := range IP_LOCATION_APIS {
-		if n.ID == id {
-			return nodeTarget{ID: n.ID, Label: n.Label, URL: n.URL, APIToken: lookupAPIKey(id), WS: bool(n.WS)}, true
 		}
 	}
 	return nodeTarget{}, false

@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -69,6 +70,42 @@ func buildSnapshot(hours, limit int) realtimePayload {
 		Probes:     items,
 		ProbeTotal: total,
 	}
+}
+
+// snapshotCache 按 (hours, limit) 缓存最近一次 buildSnapshot 的结果，TTL 略短于推送间隔。
+// 每个 adminWSHandler 连接都是独立 goroutine、各自每 3 秒调一次 buildSnapshot——它和
+// Usage/Series/NodeStats/NodeSeries/StatusCodes/QueryProbes 一样要对 stats/probes 做一次
+// 全量线性扫描，开着多个管理后台标签页（通常都用默认 hours/limit）就是同一份计算重复算
+// N 遍。缓存命中时直接复用上一次的结果，多个连接共享同一份快照而不是各自重新扫描。
+const snapshotCacheTTL = 2500 * time.Millisecond
+
+type snapshotCacheEntry struct {
+	payload realtimePayload
+	expires time.Time
+}
+
+var (
+	snapshotCacheMu sync.Mutex
+	snapshotCache   = map[string]snapshotCacheEntry{}
+)
+
+func cachedSnapshot(hours, limit int) realtimePayload {
+	key := strconv.Itoa(hours) + "|" + strconv.Itoa(limit)
+	now := time.Now()
+
+	snapshotCacheMu.Lock()
+	if e, ok := snapshotCache[key]; ok && now.Before(e.expires) {
+		snapshotCacheMu.Unlock()
+		return e.payload
+	}
+	snapshotCacheMu.Unlock()
+
+	payload := buildSnapshot(hours, limit)
+
+	snapshotCacheMu.Lock()
+	snapshotCache[key] = snapshotCacheEntry{payload: payload, expires: now.Add(snapshotCacheTTL)}
+	snapshotCacheMu.Unlock()
+	return payload
 }
 
 // adminWSHandler 处理实时数据长连接。
@@ -134,7 +171,7 @@ func adminWSHandler(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(realtimePushInterval)
 	defer ticker.Stop()
 	for {
-		payload := buildSnapshot(int(atomic.LoadInt32(&hours)), int(atomic.LoadInt32(&limit)))
+		payload := cachedSnapshot(int(atomic.LoadInt32(&hours)), int(atomic.LoadInt32(&limit)))
 		buf, err := json.Marshal(payload)
 		if err != nil {
 			log.Printf("[admin-ws] marshal failed: %v", err)
