@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -32,8 +36,9 @@ const (
 )
 
 var (
-	otaMu      sync.Mutex
-	otaLastRun time.Time
+	otaMu       sync.Mutex
+	otaLastRun  time.Time
+	otaUpdating atomic.Bool // 有一次更新在进行中（含后台定时检查），防止控制台重复触发
 )
 
 type otaRelease struct {
@@ -72,22 +77,32 @@ func initOTA(ghproxy string) {
 	}()
 }
 
-// otaAssetNames 按优先级返回当前平台可能的发布资产名（与 build_and_release.yml 命名一致）
+// otaAssetNames 按优先级返回当前平台可能的发布资产名（与 build_and_release.yml 打包产物一致）。
+// Release 里是压缩包（linux/darwin/freebsd 为 .tar.gz，windows 为 .zip），
+// 包内才是裸二进制 + console/ + setting.json.example，所以这里匹配压缩包名。
 func otaAssetNames() []string {
-	suffix := ""
+	ext := "tar.gz"
 	if runtime.GOOS == "windows" {
-		suffix = ".exe"
+		ext = "zip"
 	}
 	arch := runtime.GOARCH
 	// GOARCH=arm 时无法在运行时区分 GOARM（armv7/armv6），依次尝试
 	if runtime.GOOS == "linux" && arch == "arm" {
 		return []string{
-			"middleware-plus-linux-armv7",
-			"middleware-plus-linux-armv6",
-			"middleware-plus-linux-arm",
+			"middleware-plus-linux-armv7." + ext,
+			"middleware-plus-linux-armv6." + ext,
+			"middleware-plus-linux-arm." + ext,
 		}
 	}
-	return []string{fmt.Sprintf("middleware-plus-%s-%s%s", runtime.GOOS, arch, suffix)}
+	return []string{fmt.Sprintf("middleware-plus-%s-%s.%s", runtime.GOOS, arch, ext)}
+}
+
+// otaBinaryName 返回压缩包内当前平台的裸二进制名（打包脚本里 bin 的命名）。
+func otaBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf("middleware-plus-%s-%s.exe", runtime.GOOS, runtime.GOARCH)
+	}
+	return fmt.Sprintf("middleware-plus-%s-%s", runtime.GOOS, runtime.GOARCH)
 }
 
 // compareVersion 比较版本号：latest > current 返回正数，相等返回 0，否则返回负数；
@@ -200,8 +215,53 @@ func findAssetURL(rel *otaRelease) (string, string, int64) {
 	return "", "", 0
 }
 
+// otaStatusView 控制台「自更新」卡片的状态视图。
+type otaStatusView struct {
+	CurrentVersion string `json:"currentVersion"`
+	LatestVersion  string `json:"latestVersion"`
+	HasUpdate      bool   `json:"hasUpdate"`
+	MajorBlocked   bool   `json:"majorBlocked"`   // 跨大版本，自动更新会跳过，需人工升级
+	AssetAvailable bool   `json:"assetAvailable"` // 当前平台在最新 Release 里有匹配资产
+	Enabled        bool   `json:"enabled"`        // 是否允许定时自动检查（OTA 开关）
+	Updating       bool   `json:"updating"`
+	LastCheckMS    int64  `json:"lastCheckAt"` // 上次检查时间（unix 毫秒），0 表示还没查过
+}
+
+// otaStatus 只查询不改动：拉最新 Release 并对比当前版本，供控制台「检查更新」展示。
+// 失败时返回错误由接口透传给前端展示，不写状态。
+func otaStatus() (otaStatusView, error) {
+	v := otaStatusView{
+		CurrentVersion: VERSION,
+		Enabled:        otaEnabled(),
+		Updating:       otaUpdating.Load(),
+	}
+	otaMu.Lock()
+	if !otaLastRun.IsZero() {
+		v.LastCheckMS = otaLastRun.UnixMilli()
+	}
+	otaMu.Unlock()
+
+	rel, err := fetchLatestRelease()
+	if err != nil {
+		return v, err
+	}
+	v.LatestVersion = rel.TagName
+	v.HasUpdate = compareVersion(rel.TagName, VERSION) > 0
+	v.MajorBlocked = !majorSame(rel.TagName, VERSION)
+	v.AssetAvailable = func() bool {
+		u, _, _ := findAssetURL(rel)
+		return u != ""
+	}()
+	return v, nil
+}
+
 // checkOTAUpdate 执行一次检查：有新版本则下载替换并重启
 func checkOTAUpdate(ghproxy string) {
+	if !otaUpdating.CompareAndSwap(false, true) {
+		return // 已有一轮更新在进行，避免并发替换同一二进制
+	}
+	defer otaUpdating.Store(false)
+
 	otaMu.Lock()
 	defer otaMu.Unlock()
 	otaLastRun = time.Now()
@@ -243,18 +303,27 @@ func checkOTAUpdate(ghproxy string) {
 
 	// 下载到同目录（保证与目标同分区，rename 原子替换），
 	// 临时文件使用远端资产名 + .tmp 后缀，避免与运行中的 exe 冲突
-	tmpPath := filepath.Join(filepath.Dir(exePath), assetName+".tmp")
-	if err := downloadOTA(ghproxy+assetURL, tmpPath, assetSize); err != nil {
+	archivePath := filepath.Join(filepath.Dir(exePath), assetName+".tmp")
+	if err := downloadOTA(ghproxy+assetURL, archivePath, assetSize); err != nil {
 		log.Printf("[ota] ERROR download failed: %v", err)
+		os.Remove(archivePath)
+		return
+	}
+	defer os.Remove(archivePath)
+
+	// Release 资产是压缩包，从中解出裸二进制到同目录的临时文件。
+	tmpPath := filepath.Join(filepath.Dir(exePath), otaBinaryName()+".new")
+	if err := extractOTABinary(archivePath, tmpPath); err != nil {
+		log.Printf("[ota] ERROR extract failed: %v", err)
 		os.Remove(tmpPath)
 		return
 	}
+	defer os.Remove(tmpPath)
 
 	// 预检：停机前先试运行新二进制（-v 打印版本即退出），确认文件可执行、架构匹配。
 	// 损坏/被杀毒隔离的文件若直到交接时才发现，子进程会秒退导致服务中断
 	if err := preflightBinary(tmpPath); err != nil {
 		log.Printf("[ota] ERROR preflight failed, keep current version: %v", err)
-		os.Remove(tmpPath)
 		return
 	}
 
@@ -312,6 +381,100 @@ func downloadOTA(url, dst string, expectSize int64) error {
 	if expectSize > 0 && fi.Size() != expectSize {
 		os.Remove(dst)
 		return fmt.Errorf("downloaded size mismatch: got %d, want %d", fi.Size(), expectSize)
+	}
+	return nil
+}
+
+// extractOTABinary 从 Release 压缩包里解出裸二进制写到 dst。
+// 包内结构：middleware-plus-<os>-<arch>[.exe] + console/ + setting.json.example。
+// 只取裸二进制一项，跳过目录与其它文件；按文件名精确匹配，天然避开路径穿越。
+func extractOTABinary(archivePath, dst string) error {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	want := otaBinaryName()
+	if strings.HasSuffix(archivePath, ".zip") {
+		return extractFromZip(f, want, dst)
+	}
+	return extractFromTarGz(f, want, dst)
+}
+
+// extractFromTarGz 从 .tar.gz 中提取指定名字的普通文件。
+func extractFromTarGz(r io.Reader, want, dst string) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		// tar 里的名字可能是 ./middleware-plus-linux-amd64，统一去掉 ./ 前缀
+		name := strings.TrimPrefix(h.Name, "./")
+		if h.Typeflag != tar.TypeReg || name != want {
+			continue
+		}
+		return writeBinaryFromReader(tr, dst, h.Size)
+	}
+	return fmt.Errorf("binary %q not found in tar.gz", want)
+}
+
+// extractFromZip 从 .zip 中提取指定名字的普通文件。
+func extractFromZip(r io.ReaderAt, want, dst string) error {
+	size, err := r.(io.Seeker).Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return err
+	}
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || f.Name != want {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		err = writeBinaryFromReader(rc, dst, int64(f.UncompressedSize64))
+		rc.Close()
+		return err
+	}
+	return fmt.Errorf("binary %q not found in zip", want)
+}
+
+// writeBinaryFromReader 把压缩包条目写成目标文件，并核对解压后体积（防截断）。
+func writeBinaryFromReader(r io.Reader, dst string, expectSize int64) error {
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	n, copyErr := io.Copy(out, r)
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil {
+		os.Remove(dst)
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	}
+	if n < otaMinSize {
+		os.Remove(dst)
+		return fmt.Errorf("extracted binary too small: %d bytes", n)
+	}
+	if expectSize > 0 && n != expectSize {
+		os.Remove(dst)
+		return fmt.Errorf("extracted size mismatch: got %d, want %d", n, expectSize)
 	}
 	return nil
 }

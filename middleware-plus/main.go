@@ -686,6 +686,10 @@ func main() {
 	admin.Get("/nodes/:id", adminGetNodeHandler)
 	admin.Put("/nodes/:id", adminUpdateNodeHandler)
 	admin.Delete("/nodes/:id", adminDeleteNodeHandler)
+	// 控制台自更新：查询最新版本 / 手动触发（查版本走外网，更新会重启自身）
+	admin.Get("/self-ota/status", adminSelfOTAStatusHandler)
+	admin.Get("/self-ota/config", adminSelfOTAConfigHandler)
+	admin.Post("/self-ota/update", adminSelfOTAUpdateHandler)
 	// 节点池导出：生成 middleware-go setting.json 可直接用的片段（含明文 key，务必留在 JWT 之后）
 	admin.Get("/node-pool/export", adminNodePoolExportHandler)
 	// 节点配置：把节点侧的 WS config 指令与 HTTP /v1/config 合成一套接口
