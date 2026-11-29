@@ -25,11 +25,11 @@ docker run -d --name middleware-plus \
 |---|---|
 | 控制台页面（静态文件） | 镜像内 `/app/console`，内置 nginx 伺服 |
 | `/admin/*`、`/setup` | 中间件 API（8091） |
-| `/admin/ws` 仪表盘实时数据 | 中间件 WS（8092），nginx 已带 Upgrade 头 |
+| `/ws` 节点接入、`/admin/ws` 仪表盘实时数据 | 中间件 WS（8092），nginx 已带 Upgrade 头 |
 | `/v1/*`、`/middleware/*` 业务转发 | 中间件 API（8091） |
 | `/report` 节点上报、`/remote-config/*` 托管配置 | 中间件 API（8091） |
 
-所以节点的 `ws-url` 直接填 `ws://服务器IP:8080/admin/ws`，不用碰 8091/8092。
+所以节点的 `ws-url` 直接填 `ws://服务器IP:8080/ws`（注意是 `/ws`，`/admin/ws` 是控制台仪表盘专用的 JWT 通道），不用碰 8091/8092。
 
 数据持久化只挂 `/app/data`（SQLite 库文件）。用 MySQL/PG 的话配 `DB_TYPE` / `DB_DSN` 环境变量，这个卷就不用了。
 
@@ -114,6 +114,17 @@ server {
     listen 80;
     server_name console.example.com;
 
+    # 节点接入通道：节点的 ws-url 填 ws://console.example.com/ws
+    location /ws {
+        proxy_pass http://127.0.0.1:8092;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 3600s;
+    }
+
+    # 控制台仪表盘实时数据
     location /admin/ws {
         proxy_pass http://127.0.0.1:8092;
         proxy_http_version 1.1;
@@ -138,7 +149,7 @@ server {
 
 四个容易漏的点：
 
-- `/admin/ws` 必须转 **8092** 并带 `Upgrade` 头，控制台的仪表盘实时数据走它
+- `/ws`（节点接入）和 `/admin/ws`（控制台仪表盘）是**两条不同的 WS 通道**，都在 8092 上，都要转 8092 并带 `Upgrade` 头；漏了 `/ws` 的话节点握手会拿到 HTML 而不是升级应答
 - `/v1`、`/middleware`、`/report`、`/remote-config` 也要转发，漏了这些路径的请求会落到前端页面（返回 HTML 而不是 JSON），排查起来很费劲
 - 反代来源加进 `TRUSTED_PROXIES`（如 `127.0.0.1`），限流才按真实客户端 IP 分桶
 - `HUB_BASE_URL` 配成对外域名，节点托管配置功能才能用
