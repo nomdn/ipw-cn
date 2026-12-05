@@ -16,6 +16,40 @@ const teekConfig = defineTeekConfig({
 });
 
 // https://vitepress.dev/reference/site-config
+
+const sidebar = [
+  // 简介
+  {
+    text: '简介',
+    items: [
+      { text: '概述', link: '/info/overview' },
+      { text: '快速入门', link: '/guide/getting-started' },
+      { text: '配置文件', link: '/guide/config' },
+    ],
+  },
+  // 部署
+  {
+    text: '部署',
+    items: [
+      { text: '部署指南', link: '/guide/' },
+      { text: '后端节点', link: '/guide/deploy-node' },
+      { text: '中间件', link: '/guide/deploy-middleware' },
+      { text: '控制台（middleware-plus）', link: '/guide/deploy-middleware-plus' },
+      { text: '前端', link: '/guide/deploy-frontend' },
+    ],
+  },
+  // 接口
+  {
+    text: '接口',
+    items: [
+      { text: '后端节点接口', link: '/guide/node-api' },
+      { text: '中间件接口', link: '/guide/middleware-api' },
+      { text: '控制台接口', link: '/guide/console-api' },
+      { text: '前端接口', link: '/guide/frontend-api' },
+    ],
+  },
+]
+
 export default defineConfig({
   // 合并 Teek 注入的 vite / markdown / ignoreDeadLinks 等配置
   ...teekConfig,
@@ -46,38 +80,7 @@ export default defineConfig({
       label: '本页目录',
     },
 
-    sidebar: [
-      // 简介
-      {
-        text: '简介',
-        items: [
-          { text: '概述', link: '/info/overview' },
-          { text: '功能总览', link: '/info/features' },
-          { text: '快速入门', link: '/guide/getting-started' },
-          { text: '配置文件', link: '/guide/config' },
-        ],
-      },
-      // 部署
-      {
-        text: '部署',
-        items: [
-          { text: '部署指南', link: '/guide/' },
-          { text: '后端节点', link: '/guide/deploy-node' },
-          { text: '中间件', link: '/guide/deploy-middleware' },
-          { text: '前端', link: '/guide/deploy-frontend' },
-        ],
-      },
-      // 参考
-      {
-        text: '参考',
-        items: [
-          { text: '节点 API 与协议', link: '/guide/node-api' },
-          { text: '中间件 API', link: '/guide/middleware-api' },
-          { text: '公开 API（/api/v1）', link: '/guide/public-api' },
-          { text: '本地自检', link: '/guide/self-check' },
-        ],
-      },
-    ],
+    sidebar,
 
     socialLinks: [
       { icon: 'github', link: 'https://github.com/nomdn/ipw-cn' },

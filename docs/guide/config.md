@@ -61,11 +61,7 @@
 
 除启动加载外，节点（v1.4+）还支持被**远程读写当前生效配置**——收集中心控制台可以改配置而不必登录节点主机，节点也可以在运行中刷新远端配置。
 
-| 动作 | HTTP | WS | 说明 |
-|------|------|----|------|
-| 读取 | `GET /v1/config` | `config` + `action=get` | 返回生效配置快照 + `secretKeys` + `restartRequiredKeys` + `remoteProtectedKeys` |
-| 修改 | `PATCH /v1/config`（`?persist=1` 时写回本地 setting.json） | `config` + `action=patch` | 逐键应用，只改传入的键 |
-| 刷新远端 | `POST /v1/config/refresh` | `config` + `action=refresh` | 重新拉取 `remote-config-url` 并应用 |
+读取、修改、刷新远端三个动作都支持 HTTP 与 WS，调用方式与返回结构见 [节点 API · 运行时配置](/guide/node-api)。
 
 三条约定：
 
@@ -76,8 +72,6 @@
 
 > [!NOTE]
 > **与托管配置的区别**：托管配置（收集中心的 `node_configs`，经 `GET /remote-config/:nodeId` 下发）是**节点启动时拉的远端配置**，是持久来源；运行时配置读写的是**节点进程内存里当前生效的值**。前者决定"重启后是什么"，后者反映"现在是什么"。
-
-接口细节见 [节点 API 与协议参考](/guide/node-api) 的「管理接口」一节。
 
 ---
 
@@ -207,23 +201,7 @@ NUXT_APIKEYS='{"cn2-sichuan":"your-key","lntl-cn-hk-kowloon":"another-key"}'
 
 **第二步：发请求**
 
-```bash
-curl 'http://127.0.0.1:3000/middleware/cn2-sichuan/detail/example.com'
-```
-
-路径格式是 `/middleware/<节点id>/<接口类型>/<目标>`。内置中间件查到 `cn2-sichuan` 对应的 key，转发给节点时自动带上请求头：
-
-```http
-GET https://cn2-sichuan.api-ipw.wsmdn.top/v1/detail/example.com
-Authorization: Bearer your-key
-```
-
-目标是完整 URL 时要先编码，例如查 `https://example.com` 要写成 `https%3A%2F%2Fexample.com`（前端的 `encodeTargetPath()` 做的就是这件事）。
-
-**第三步：确认生效**
-
-- 前端日志出现 `[middleware debug] matched apiKey: FOUND (y...)` 说明查到了；出现 `NOT FOUND` 说明 `NUXT_APIKEYS` 没生效，或者 id 写错了
-- 后端节点没报 401、正常返回探测结果，说明 key 对上了
+路径格式、目标编码、状态码与返回结构见 [前端内置中间件接口](/guide/frontend-api)。key 配对后此时后端节点会正常返回探测结果，不再报 401。
 
 > `NUXT_APIKEYS` 在进程启动时读取，改完要重启前端。另外 curl 不带 `Origin` / `Referer`，不会触发跨域拦截；从别的站点用浏览器直接调这个路径会被 403 挡掉，正常用法是页面自己发请求。
 

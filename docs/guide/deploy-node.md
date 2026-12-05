@@ -160,13 +160,7 @@ NODE_KEY=<注册key，与中间件 ws-keys[节点id] 一致；节点未配置 ke
 
 ## 运行时配置管理（可选）
 
-节点暴露 `/v1/config`，供收集中心读写该节点**当前生效**的配置（内存值），是「控制台改配置不用登机器」的基础：
-
-| 动作 | HTTP | WS | 说明 |
-|------|------|----|------|
-| 读取 | `GET /v1/config` | `config` + `action=get` | 返回生效配置快照 + `secretKeys` + `restartRequiredKeys` |
-| 修改 | `PATCH /v1/config`（`?persist=1` 写回本地文件） | `config` + `action=patch` | 只应用传入的键，其余不动 |
-| 刷新远端 | `POST /v1/config/refresh` | `config` + `action=refresh` | 重新拉 `remote-config-url` 并应用 |
+节点暴露 `/v1/config`，供收集中心读写该节点**当前生效**的配置（内存值），是「控制台改配置不用登机器」的基础。读取、修改、刷新远端三个动作都支持 HTTP 与 WS，调用方式与返回结构见 [节点 API · 运行时配置](/guide/node-api)。
 
 三条重要约定：
 
@@ -181,13 +175,7 @@ NODE_KEY=<注册key，与中间件 ws-keys[节点id] 一致；节点未配置 ke
 
 节点支持由收集中心下发**一次性升级任务**：下载新二进制 → 校验 → 预检 → 原子替换 → 重启，全程无需登录节点主机。
 
-**触发方式**：收集中心经 WS `ota` 消息下发（HTTP 回退 `POST /v1/ota`）。请求体三选一指定下载源：
-
-| 字段 | 说明 |
-|------|------|
-| `version` | 按版本号下发。节点按自身平台拼资产名 `lemonipw-{goos}-{goarch}[.exe]`，到资产基址 `{assetBase}/{tag}/` 下取；`assetBase` 缺省为 GitHub Releases，自建镜像源可覆盖 |
-| `url` | 直发下载地址（完全自定义） |
-| `sha256` | 可选，提供即强校验（hex64，兼容 `sha256:` 前缀） |
+**触发方式**：收集中心经 WS `ota` 消息下发（HTTP 回退 `POST /v1/ota`），下载源可用版本号、直发地址或 sha256 三选一指定，请求字段与返回结构见 [节点 API · OTA 升级](/guide/node-api)。按版本号下发时节点按自身平台拼资产名 `lemonipw-{goos}-{goarch}[.exe]`，到资产基址 `{assetBase}/{tag}/` 下取，`assetBase` 缺省为 GitHub Releases，自建镜像源可覆盖。
 
 **执行流程**：下载到与目标同分区的临时文件（保证 `rename` 原子）→ 体积下限 1MB（防错误页）→ sha256 校验 → **预检**（试运行新二进制 `-v`，确认架构匹配、可执行，在停机前拦下损坏文件）→ 当前二进制改名 `.old` → 新文件就位 → 重启。替换阶段和 Windows 下的重启交接失败会回滚 `.old`；预检没过只会删掉临时文件（此时还没有 `.old`），Unix 上 `exec` 失败则直接退出、由外层进程守护拉起旧二进制。
 
@@ -208,12 +196,11 @@ docker pull ghcr.io/nomdn/ipw-cn/lemon-ipw:1.2.4 && docker stop lemon-ipw && doc
 systemctl restart lemon-ipw
 ```
 
-## 版本与能力上报
+## 版本上报
 
-节点无论是否接入 WS，都会上报自身版本与支持的管理能力：
+节点无论是否接入 WS，都会上报自身版本：
 
-- **版本号**来自构建时注入的 `VERSION`，随 WS `register` 报文上报（字段 `version`）；纯 HTTP 主节点（无 WS 连接）由收集中心探活后再请求 `GET /info` 取回（`GET /` 只返回 `{"status":"ok"}`）。边缘函数版本不提供 `/info`。
-- **能力清单**（`capabilities`）取值为 `probe` / `report` / `config` / `ota`，用于让收集中心在下发管理指令前判断该节点能否理解——老版本节点的消息循环没有对应分支，收到管理消息会**静默忽略**，只能靠超时暴露。
+- **版本号**来自构建时注入的 `VERSION`，随 WS `register` 报文上报（字段 `version`）；纯 HTTP 主节点（无 WS 连接）由收集中心探活后再从节点信息接口取回。边缘函数版本不提供该接口。
 - 收集中心「节点状态」页展示每个节点的版本号，并据此判断哪些节点需要升级；节点升级部署后重新注册即为新版本。
 
-能力清单的取值与三态判定规则见 [节点 API 与协议参考](/guide/node-api) 的「能力清单」一节。
+节点信息接口、请求与返回字段见 [节点 API · 节点信息](/guide/node-api)。
