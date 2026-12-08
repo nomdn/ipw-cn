@@ -162,14 +162,15 @@ func (s *wsServer) Handler(w http.ResponseWriter, r *http.Request) {
 			// 先连后接：库里和配置里都没有这个节点，就先记进待接入列表，
 			// 管理员在后台新增节点时选中它、确认接入后才放行。
 			if !nodeKnown(reg.NodeID) {
+				from := clientIP(r)
 				s.notePending(wsRegisterInfo{
 					NodeID:       reg.NodeID,
 					Key:          reg.Key,
 					Version:      reg.Version,
 					Capabilities: reg.Capabilities,
-					Remote:       r.RemoteAddr,
+					Remote:       from,
 				})
-				log.Printf("[ws] pending node %s from %s waiting for approval", reg.NodeID, r.RemoteAddr)
+				log.Printf("[ws] pending node %s from %s waiting for approval", reg.NodeID, from)
 				s.sendJSON(c, wsMessage{Type: "register_error", Data: mustRaw(struct {
 					Code    int    `json:"code"`
 					Command string `json:"command"`
