@@ -21,14 +21,23 @@ RUN set -eux; \
     esac; \
     go build -o main .
 
-# 运行阶段
+# 运行阶段：这一层不执行任何目标架构的指令。
+# arm/v7 镜像的用户态是 32 位 ARM，而构建机（arm64 实例）不保证能直接跑 AArch32——
+# 在这里 RUN apk/adduser 会 exec format error（实测同一批任务里 arm/v7 有的实例能跑、
+# 有的不能）。所以证书、用户与家目录都在构建机原生平台（$BUILDPLATFORM）上准备好再拷进来：
+# 这些文件与架构无关，二进制本身已在 build 阶段交叉编译完成。
+FROM --platform=$BUILDPLATFORM alpine:latest AS runtime-files
+RUN apk --no-cache add ca-certificates && adduser -D appuser && chown appuser:appuser /home/appuser
+
 FROM alpine:latest
 
-# 添加必要的证书
-RUN apk --no-cache add ca-certificates
+# 证书包与预置用户（含 appuser 的 /etc/passwd、/etc/shadow、/etc/group 条目）
+COPY --from=runtime-files /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=runtime-files /etc/passwd /etc/passwd
+COPY --from=runtime-files /etc/shadow /etc/shadow
+COPY --from=runtime-files /etc/group /etc/group
+COPY --from=runtime-files --chown=appuser:appuser /home/appuser /home/appuser
 
-# 创建非root用户
-RUN adduser -D appuser
 USER appuser
 
 WORKDIR /home/appuser
