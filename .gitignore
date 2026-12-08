@@ -29,6 +29,11 @@ setting.json
 # 本地调试脚本与实测产物（不入库，与 ipw-boce 的约定一致）
 tmp-smoke/
 
+# 运维一次性脚本（DNS 拨测 / TCPing 选优 / 华为云分流），带本地实测口径，不入库
+/scripts/
+# 选优产物，每次重跑都会重新生成
+best.json
+
 # Agent 工具产物（本机技能安装/会话状态，不入库）
 .agents/
 .zcode/
