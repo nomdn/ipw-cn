@@ -1,6 +1,6 @@
 # 控制台（middleware-plus）部署
 
-middleware-plus 是带控制台的全功能中间件：管理凭据与节点池、看仪表盘、改节点配置、下发 OTA。镜像里自带前端页面和反向代理，**部署完打开就能用**。
+middleware-plus 是带控制台的全功能中间件：管理凭据与节点池、看仪表盘、改节点配置、下发 OTA 与拨测。镜像里自带前端页面和反向代理，**部署完打开就能用**。
 
 ## Docker 部署（推荐）
 
@@ -121,6 +121,8 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_read_timeout 3600s;
     }
 
@@ -149,9 +151,9 @@ server {
 
 四个容易漏的点：
 
-- `/ws`（节点接入）和 `/admin/ws`（控制台仪表盘）是**两条不同的 WS 通道**，都在 8092 上，都要转 8092 并带 `Upgrade` 头；漏了 `/ws` 的话节点握手会拿到 HTML 而不是升级应答
+- `/ws`（节点接入）和 `/admin/ws`（控制台仪表盘）是**两条不同的 WS 通道**，都在 8092 上，都要转 8092 并带 `Upgrade` 头；漏了 `/ws` 的话节点握手会拿到 HTML 而不是升级应答。`/ws` 还要带上 `X-Real-IP` / `X-Forwarded-For`——控制台「待接入节点」的来源地址取自这两个头，不传的话所有节点都显示成 `127.0.0.1`
 - `/v1`、`/middleware`、`/report`、`/remote-config` 也要转发，漏了这些路径的请求会落到前端页面（返回 HTML 而不是 JSON），排查起来很费劲
-- 反代来源加进 `TRUSTED_PROXIES`（如 `127.0.0.1`），限流才按真实客户端 IP 分桶
+- 反代来源加进 `TRUSTED_PROXIES`（如 `127.0.0.1`），限流才按真实客户端 IP 分桶；`TRUSTED_PROXIES` 留空时，中间件默认只对**回环与私网**来源采信这两个头
 - `HUB_BASE_URL` 配成对外域名，节点托管配置功能才能用
 
 ## 两个部署方式的取舍

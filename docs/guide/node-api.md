@@ -504,7 +504,9 @@ curl 'http://127.0.0.1:8080/v1/dnssec/example.com' \
 
 ## `GET /v1/whois/:domain`
 
-Whois 查询：返回域名注册信息。中文域名先转 Punycode 再查。
+Whois 查询：返回域名注册信息。
+
+**入口先清洗成「可注册域名」再查**（HTTP 与 WS 同一入口 `webtest.NormalizeWhoisDomain`）：去掉协议头、路径/查询/锚点、端口、`userinfo@`、尾部点，统一小写，再按公共后缀表取 eTLD+1（`a.b.example.com` / `www.example.com` → `example.com`，`static.example.com.cn` → `example.com.cn`）。原因是 WHOIS 库只按注册域名收录，带 `www.` 或子域发过去，注册局会直接回 `No match for "..."`，解析结果是一片空字段——看着像「没注册」，其实是查错了对象。后缀不在 ICANN 公共后缀表里（内网域、单标签主机名）时只剥 `www.`，不做猜测性截断。中文域名在清洗后转 Punycode 再查；响应里的 `domain` 是清洗后的域名（大写）。
 
 ```bash
 curl 'http://127.0.0.1:8080/v1/whois/example.com' \
@@ -512,6 +514,8 @@ curl 'http://127.0.0.1:8080/v1/whois/example.com' \
 ```
 
 **状态码**：`200`（查询成功）/ `400`（参数错误）/ `401`（鉴权失败）/ `500`（查询失败）。
+
+查询不到记录时仍返回 `200`：各字段为空、`raw` 里是注册局的 `No match for "..."` 原文，调用方据此判断「未注册」，不要只看状态码。
 
 **返回结果实例**
 
@@ -927,6 +931,8 @@ curl -X POST 'http://127.0.0.1:8080/v1/restart' \
 ## `POST /report`
 
 数据上报协议：统计与拨测明细**由节点自己上报**，收集中心不在转发路径上采集——节点是唯一记录者，不存在双算。节点是请求发起方，此节列出它发出的请求与收集中心的应答。
+
+**总开关**：`report-enabled` / `REPORT_ENABLED` 缺省开；显式关闭后两条通道都不发送，入口也不再计数与缓冲明细（热生效，可通过 `/v1/config` 或 WS config 指令切换）。`report-url` 留空只表示没有 HTTP 兜底，不影响 WS 通道上报。
 
 | 通道 | 条件 | 形式 |
 |------|------|------|

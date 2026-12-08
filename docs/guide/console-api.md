@@ -294,6 +294,30 @@ curl -s 'http://127.0.0.1:8080/admin/probes?hours=24&node=node-a&type=whois&limi
   {"hours":24,"total":1,"limit":50,"offset":0,"items":[{"nodeId":"node-a","apiType":"whois","raw":"example.com","status":200,"latencyMs":52,"body":{"ok":true},"source":"http","createdAt":"2026-12-05T10:00:00Z"}]}
   ```
 
+## 批量下发拨测
+
+控制台「拨测 → 下发拨测」调用此接口。页面按拨测类型给专属字段（TCPing 目标/端口/次数/发起栈、DNS 域名/记录类型、HTTP 类 URL 等），由前端拼成下面 `raw` + `query` 的契约，使用者不必手写路径。本接口文档面向直接调用 API 的场景。`nodeIds` 留空表示全部节点；有 HTTP 上游地址的节点会先对根路径发一次 `HEAD` 探活（2 秒超时），拿到非 5xx 响应才发拨测请求；纯 WS 节点没有地址可探，直接经 WS 下发，结果里记 `liveness=skipped`。WS 在线优先走 WS，否则走 HTTP `/v1/<apiType>/<raw>`。
+
+两种编排，按拨测类型自动选择：
+- **并发型**（`tcping` / `speed` / `detail` / `ssl` / `dns` / `dnssec`）：每个节点的结果都有独立意义，4 路并发下发，`items` 逐节点列出，便于横向对比。
+- **故障转移型**（`whois` / `location` / `asn`）：查的是同一份数据，多节点结果等价。按 `nodeIds` 顺序串行尝试，**首个 `status<400` 即止**，只回那一张卡；全失败时 `items` 为空并在 `message` 说明原因。响应带 `failover=true`、`attempted`（实际尝试数）、`message`（谁应答/为何全失败）。
+
+一次最多 200 个节点。整批恒返回 `200`，不把个别失败混成整体报错。探活失败（`liveness=failed`）的节点没有真正跑拨测，控制台不展示其结果卡，但仍计入汇总。
+
+`raw` 与节点 `/v1/<apiType>/<raw>` 的路径口径一致：`dns` 要写 `a/example.com`（小写记录类型），`speed` 要写 `ipv4/https://example.com/`（首段协议栈），其余类型直接写域名/IP/URL。`whois` / `dnssec` 的 `raw` 可以直接粘 URL 或带 `www.` 的地址，节点侧会先清洗成可注册域名（见 [节点 API](/guide/node-api) 的 whois 一节），不必自己截取。
+
+```bash
+curl -s -X POST 'http://127.0.0.1:8080/admin/probes/dispatch' \
+  -H 'Authorization: Bearer <token>' -H 'Content-Type: application/json' \
+  -d '{"nodeIds":["node-a","node-b"],"apiType":"tcping","raw":"qq.com","query":{"port":"443","count":"4"}}'
+```
+
+- `200` 批量结果：`{"ok":true,"total":2,"succeeded":2,"failed":0,"skipped":0,"items":[{"nodeId":"node-a","label":"A","ok":true,"channel":"ws","liveness":"ok","livenessCode":200,"livenessMs":12,"status":200,"latencyMs":31,"result":{…}}]}`
+  - `result` 是解析后的结构化响应体（JSON 且 ≤128KB 时），前端按拨测类型渲染成元素；非 JSON 或超长（如 whois 原始文本）退回 `body` 文本预览（前 2KB），完整明细仍以节点上报的 `report_probes` 为准
+  - `liveness`：`ok` = 探活通过；`failed` = 探活超时或返回 5xx，未发拨测；`skipped` = 节点没有 HTTP 地址（纯 WS）
+- `200` 故障转移结果：`{"ok":true,"total":1,"succeeded":1,"failed":0,"failover":true,"attempted":2,"message":"第 2 个尝试的节点 节点B 应答成功（共 2 个可选）","items":[{…}]}`（全失败时 `ok:false`、`failed:1`、`items:[]`、`message` 给出最后一个错误）
+- `400` 参数错误：拨测类型不在支持列表、目标为空、节点数超限
+
 ## 节点配置管理
 
 读写节点**当前生效**的配置（内存值），比登机器改 `setting.json` 方便。配置项语义见 [配置文件](/guide/config) 的「运行时配置管理」。

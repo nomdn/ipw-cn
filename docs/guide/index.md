@@ -8,7 +8,7 @@ Lemon IPW 是前后端分离的，分成**后端节点**、**独立中间件**�
 |------|--------|----------|
 | [后端节点](/guide/deploy-node) | 提供全部检测 API | EdgeOne / Vercel / Docker / 二进制 |
 | [独立中间件](/guide/deploy-middleware) | 转发请求、注入 Key | Docker / 二进制 |
-| [控制台（middleware-plus）](/guide/deploy-middleware-plus) | 可视化管理凭据、节点池、节点配置与升级 | Docker / 二进制 |
+| [控制台（middleware-plus）](/guide/deploy-middleware-plus) | 可视化管理凭据、节点池、节点配置与升级，并向节点批量下发拨测 | Docker / 二进制 |
 | [前端](/guide/deploy-frontend) | 展示数据、发接口请求 | EdgeOne / Vercel / Cloudflare Workers / 直接运行 |
 
 前端调接口走两条路：直接打 `/v1/*` 到后端，或者走 `/middleware/*` 由中间件转发。前端按节点列表挨个试，某个节点连不上就自动换下一个。

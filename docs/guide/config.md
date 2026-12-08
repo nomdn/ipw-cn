@@ -269,6 +269,7 @@ WS 通道涉及**中间件（服务端）**与**后端节点（客户端）**两
 
 | 角色 | 配置项 | 环境变量 | 说明 |
 |------|--------|----------|------|
+| 节点（客户端） | `report-enabled` | `REPORT_ENABLED` | 上报总开关，缺省开；显式 `false` 后 HTTP 与 WS 两条通道都不上报，且入口不再计数（热生效，改动无需重启） |
 | 节点（客户端） | `report-url` | `REPORT_URL` | 收集中心（ipw-boce 中间件）HTTP 基址；WS 在线时优先走 WS 广播，掉线时 POST `<report-url>/report` 兜底 |
 | 节点（客户端） | `report-token` | `REPORT_TOKEN` | `/report` 鉴权 token，与收集中心 `report-token` 一致；属凭据类键，快照遮蔽为 `***`，**不随远端配置覆盖** |
 | 节点（客户端） | `report-interval-seconds` | `REPORT_INTERVAL_SECONDS` | 上报周期秒，缺省 15 |
