@@ -895,7 +895,10 @@ func whoisHandler(c fiber.Ctx) error {
 		domain = unescaped
 	}
 
-	// whois 不走请求级 DNS 覆盖（见 webtest.QueryWhois 注释），缓存键就是域名本身
+	// whois 不走请求级 DNS 覆盖（见 webtest.QueryWhois 注释）。
+	// 缓存键用清洗后的可注册域名：www.a.com / https://a.com/x 与 a.com 是同一份
+	// WHOIS 数据，不这样归一化会为同一个域名存多份缓存、也各查一次注册局。
+	domain = webtest.NormalizeWhoisDomain(domain)
 	cacheKey := domain
 
 	if cached, ok := whoisCache.Load(cacheKey); ok {

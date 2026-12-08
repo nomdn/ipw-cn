@@ -226,7 +226,9 @@ func wsProbe(apiType, raw string, query map[string]string) (int, any) {
 		if raw == "" {
 			return 400, map[string]string{"error": "Domain parameter is required"}
 		}
-		// whois 不走请求级 DNS 覆盖（见 webtest.QueryWhois 注释），缓存键就是域名本身
+		// whois 不走请求级 DNS 覆盖（见 webtest.QueryWhois 注释）。
+		// 缓存键与 HTTP 侧同口径：先用清洗后的可注册域名，www./子域/带协议的输入共用一条缓存
+		raw = webtest.NormalizeWhoisDomain(raw)
 		cacheKey := raw
 		if cached, ok := whoisCache.Load(cacheKey); ok {
 			entry := cached.(whoisCacheEntry)

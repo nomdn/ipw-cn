@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/likexian/whois"
 	whoisparser "github.com/likexian/whois-parser"
 	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 )
 
 // WhoisResult 包含 WHOIS 查询的结构化结果
@@ -124,6 +126,58 @@ func toPunycode(domain string) string {
 	return converted
 }
 
+// NormalizeWhoisDomain 把用户输入清洗成 WHOIS 真正能查的「可注册域名」。
+//
+// WHOIS 数据库只按注册域名收录：带协议/路径（https://www.a.com/x?a=1）、带端口、
+// 带 www.（www.a.com）或随便一个子域（a.b.a.com）发过去，注册局多半直接回
+// `No match for "..."`，解析出来就是一片空白字段 —— 看着像「没注册」，其实是
+// 查错了对象。这里统一收到 eTLD+1（publicsuffix 的 ICANN 表，能正确处理
+// com.cn / co.uk 这类多段后缀），再交给 toPunycode。
+//
+// 后缀不在 ICANN 表里（内网域、单标签主机名）时退化成「只去掉 www.」的原值，
+// 不做猜测性截断 —— 宁可查不到，也不要把用户给的名字改成另一个域名。
+func NormalizeWhoisDomain(domain string) string {
+	v := strings.TrimSpace(domain)
+	if v == "" {
+		return v
+	}
+	// 协议头
+	if i := strings.Index(v, "://"); i >= 0 {
+		v = v[i+3:]
+	}
+	// 路径 / 查询 / 锚点
+	if i := strings.IndexAny(v, "/?#"); i >= 0 {
+		v = v[:i]
+	}
+	// userinfo@host
+	if i := strings.LastIndex(v, "@"); i >= 0 {
+		v = v[i+1:]
+	}
+	// 端口（域名里不会有裸冒号，按最后一个冒号切并校验是否为纯数字）
+	if i := strings.LastIndex(v, ":"); i >= 0 {
+		if _, err := strconv.Atoi(v[i+1:]); err == nil {
+			v = v[:i]
+		}
+	}
+	// 去掉「绝对域名」的尾点（example.com. 与 example.com 等价）
+	v = strings.TrimSuffix(v, ".")
+	v = strings.ToLower(v)
+	if v == "" {
+		return v
+	}
+
+	// 先转 Punycode：publicsuffix 的 ICANN 表按 ASCII 标签匹配，中文域名直接送进去对不上
+	ascii := toPunycode(v)
+	if registered, err := publicsuffix.EffectiveTLDPlusOne(ascii); err == nil && registered != "" {
+		return registered
+	}
+	// 后缀不在公共后缀表里：只剥掉 www.，其余原样返回
+	if strings.HasPrefix(ascii, "www.") && strings.Count(ascii, ".") >= 2 {
+		return strings.TrimPrefix(ascii, "www.")
+	}
+	return ascii
+}
+
 // QueryWhois 执行 WHOIS 查询并解析结构化数据
 // 主路径：likexian/whois 走「IANA → 注册局」两跳，**不追注册商转介**（转介由 chaseReferral 单独限时补），
 // 这样即便转介服务器不可达也只在 ~1s 内拿到注册局记录，不会干等满库的 30s 超时。
@@ -132,8 +186,9 @@ func toPunycode(domain string) string {
 // whois 不走自定义 DNS（dns-server / 请求级 dns=）：whois 服务器是稳定的公共基础设施，
 // 解析结果只用于建立连接、不作为拨测结论，没必要让 DNS 配置的故障面波及 whois。
 func QueryWhois(domain string) (*WhoisResult, error) {
-	// HTTP handler 与 WS 拨测都从这里进，IDN → Punycode 统一收口在这一处
-	domain = toPunycode(strings.TrimSpace(domain))
+	// HTTP handler 与 WS 拨测都从这里进：先清洗成可注册域名（去协议/路径/www./子域），
+	// 再 IDN → Punycode，统一收口在这一处。
+	domain = NormalizeWhoisDomain(domain)
 	raw, err := queryWhoisRegistry(domain)
 
 	// 库在「连接成功但读失败」等场景会同时返回部分数据与错误，此时数据不能丢；
