@@ -709,6 +709,8 @@ func main() {
 	// 先连后接：列出连上来但还没接入的 WS 节点，供新增节点时选择。
 	admin.Get("/pending-nodes", adminPendingNodesHandler)
 	admin.Get("/probes", adminProbesHandler)
+	// 批量拨测：对选中节点（缺省全部）先探活再下发同一个拨测任务
+	admin.Post("/probes/dispatch", adminProbeDispatchHandler)
 
 	// 单 IP 限流只作用于转发接口（/v1/*、/middleware/*），管理接口与收集接口不限流。
 	// fiber 的 app.Use 只对注册在其后的路由生效，所以这个块必须放在 admin 之后、转发路由之前——

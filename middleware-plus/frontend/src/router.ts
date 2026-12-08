@@ -4,6 +4,7 @@ import NodeConfigView from './views/NodeConfigView.vue'
 import NodesView from './views/NodesView.vue'
 import NodeUpgradeView from './views/NodeUpgradeView.vue'
 import ProbesView from './views/ProbesView.vue'
+import ProbeDispatchView from './views/ProbeDispatchView.vue'
 import SettingsView from './views/SettingsView.vue'
 
 // 用 hash 模式：前端产物是纯静态文件，由 Nginx 直接托管，
@@ -19,6 +20,7 @@ export const router = createRouter({
     { path: '/nodes/upgrade', component: NodeUpgradeView },
     { path: '/probes/all', component: ProbesView, props: { mode: 'all' } },
     { path: '/probes/failed', component: ProbesView, props: { mode: 'failed' } },
+    { path: '/probes/dispatch', component: ProbeDispatchView },
     { path: '/settings/admins', component: SettingsView, props: { mode: 'admins' } },
     { path: '/settings/instance', component: SettingsView, props: { mode: 'instance' } },
     { path: '/:pathMatch(.*)*', redirect: '/dashboard' },

@@ -49,6 +49,7 @@ export const NAV: NavItem[] = [
         items: [
           { key: 'all', label: '全部明细', path: '/probes/all' },
           { key: 'failed', label: '失败请求', path: '/probes/failed' },
+          { key: 'dispatch', label: '下发拨测', path: '/probes/dispatch' },
         ],
       },
     ],
