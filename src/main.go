@@ -282,6 +282,7 @@ var (
 	WS_URL               string     // WS 客户端：中间件 WS 地址（ws://host:port/ws）
 	WS_NODE_ID           string     // WS 客户端：节点 id（与中间件 ws-keys 键一致）
 	WS_NODE_KEY          string     // WS 客户端：注册 key（与中间件 ws-keys[节点id] 一致，可空）
+	REPORT_ENABLED       bool       // 数据上报总开关（report-enabled / REPORT_ENABLED）：缺省开；关闭后 HTTP 与 WS 两条通道都不上报
 	REPORT_URL           string     // 数据上报：收集中心 HTTP 接口基址（report-url / REPORT_URL），WS 全部掉线时的兜底通道
 	REPORT_TOKEN         string     // 数据上报：/report 鉴权 token（report-token / REPORT_TOKEN）
 	REPORT_INTERVAL      int        // 数据上报间隔秒（report-interval-seconds / REPORT_INTERVAL_SECONDS），缺省 15
@@ -1203,6 +1204,10 @@ var nodeBusinessAPITypes = map[string]bool{
 // 只挂在业务路由上（逐条挂载，见 bizGet），管理面路由不经过它。
 func nodeReportMiddleware() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		// 上报关闭时连路径解析与计时都不做（热生效，PATCH 后下一个请求即生效）
+		if !REPORT_ENABLED {
+			return c.Next()
+		}
 		start := time.Now()
 
 		// 归属判定所需的信息必须在 c.Next() **之前**取完：
@@ -1582,7 +1587,9 @@ func readConfig() {
 	WS_NODE_ID = configString("NODE_ID", "node-id", "")
 	WS_NODE_KEY = configString("NODE_KEY", "node-key", "")
 
-	// —— 数据上报（report-url / report-token / report-interval-seconds，详见 report.go）——
+	// —— 数据上报（report-enabled / report-url / report-token / report-interval-seconds，详见 report.go）——
+	// 总开关缺省开：关闭后不再计数、不再缓冲明细，HTTP 与 WS 两条通道都不发（热生效）。
+	REPORT_ENABLED = configBool("REPORT_ENABLED", "report-enabled", true)
 	REPORT_URL = configString("REPORT_URL", "report-url", "")
 	REPORT_TOKEN = configString("REPORT_TOKEN", "report-token", "")
 	REPORT_INTERVAL = configInt("REPORT_INTERVAL_SECONDS", "report-interval-seconds", 15)

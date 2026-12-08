@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -140,5 +141,44 @@ func TestApplyConfigMapAcceptsBoolAndString(t *testing.T) {
 		if !contains(applied, k) {
 			t.Errorf("applied = %v，期望包含 %s", applied, k)
 		}
+	}
+}
+
+// 上报总开关同时管住入口计数与 WS/HTTP 两条通道的缓冲：
+// 关闭后不再新增记录，且已缓冲的数据被清空，重新打开从干净状态开始。
+func TestReportEnabledSwitch(t *testing.T) {
+	oldEnabled, oldStats, oldCh := REPORT_ENABLED, nodeStats, nodeProbeCh
+	defer func() { REPORT_ENABLED, nodeStats, nodeProbeCh = oldEnabled, oldStats, oldCh }()
+
+	nodeStats = map[string]*nodeStatVal{}
+	nodeProbeCh = make(chan nodeProbeRec, 4)
+	REPORT_ENABLED = true
+
+	nodeRecordAPI("tcping", 200, time.Millisecond)
+	nodeRecordProbe(nodeProbeRec{APIType: "tcping"})
+	if len(nodeStats) != 1 || len(nodeProbeCh) != 1 {
+		t.Fatalf("开状态下应各记一条：stats=%d probes=%d", len(nodeStats), len(nodeProbeCh))
+	}
+
+	// 运行中关闭：入口不再记，applyConfigMap 还应清掉关停前的残留
+	REPORT_ENABLED = false
+	nodeRecordAPI("tcping", 200, time.Millisecond)
+	nodeRecordProbe(nodeProbeRec{APIType: "tcping"})
+	if len(nodeStats) != 1 || len(nodeProbeCh) != 1 {
+		t.Fatalf("关状态下不应新增记录：stats=%d probes=%d", len(nodeStats), len(nodeProbeCh))
+	}
+	applied, unknown, _ := applyConfigMap(map[string]any{"report-enabled": false}, nil)
+	if !contains(applied, "report-enabled") || len(unknown) != 0 {
+		t.Errorf("applied=%v unknown=%v", applied, unknown)
+	}
+	if len(nodeStats) != 0 || len(nodeProbeCh) != 0 {
+		t.Fatalf("关闭后缓冲应清空：stats=%d probes=%d", len(nodeStats), len(nodeProbeCh))
+	}
+
+	// 非法值不计入 applied，也不覆盖原值
+	REPORT_ENABLED = true
+	applied, unknown, _ = applyConfigMap(map[string]any{"report-enabled": "banana"}, nil)
+	if !REPORT_ENABLED || len(applied) != 0 || !contains(unknown, "report-enabled") {
+		t.Errorf("非法值不应生效：enabled=%v applied=%v unknown=%v", REPORT_ENABLED, applied, unknown)
 	}
 }

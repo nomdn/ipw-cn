@@ -32,8 +32,9 @@ export const GROUPS: Group[] = [
   {
     key: 'report',
     title: '统计上报',
-    desc: '节点把拨测明细与统计推给中间件，走 WS 时这一组可留空。',
+    desc: '节点把拨测明细与统计推给中间件；走 WS 时地址可留空，关闭总开关则两条通道都不上报。',
     fields: [
+      { key: 'report-enabled', label: '启用上报', kind: 'bool', hint: '缺省开；关闭后 HTTP 与 WS 都不再上报，热生效' },
       { key: 'report-url', label: '上报地址', kind: 'text', hint: 'HTTP 上报目标，如 http://中间件:8091/report' },
       { key: 'report-token', label: '上报 Token', kind: 'secret', hint: '受远端保护，远端配置永远不会覆盖它' },
       { key: 'report-interval-seconds', label: '上报间隔', kind: 'number', hint: '秒；上报 ticker 在启动时创建，改动需重启' },

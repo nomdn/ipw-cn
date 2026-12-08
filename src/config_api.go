@@ -113,7 +113,7 @@ func protectedKeysIn(cfg map[string]any) []string {
 // （ws.go 的 reconcileWSClient）按新地址多退少补，连接集合随配置变化，无需重启。
 //
 // 不在其中的键即为热生效：`dns-server` / `dnssec-server` / `block-private-ips` /
-// `single-stack` / `node-ota` / `access-log` 每次消费时重新读变量
+// `single-stack` / `node-ota` / `access-log` / `report-enabled` 每次消费时重新读变量
 // （`access-log` 的中间件虽在启动时挂载，但开关判定在请求路径上，因此同样热生效）。
 //
 // 判定口径：只有**值真的变了**才算需重启（见 applyConfigMap）——远端/托管配置每次都带全部键，
@@ -229,6 +229,18 @@ func applyConfigMap(cfg map[string]any, ignore []string) (applied, unknown, rest
 			WS_NODE_ID = v
 		case "node-key":
 			WS_NODE_KEY = v
+		case "report-enabled":
+			// 总开关：热生效——入口在请求路径上实时读，周期循环每轮也重读；
+			// 关闭时顺手丢掉已缓冲的数据，重新打开从干净状态开始。
+			enabled, known := parseBoolSwitch(v)
+			if !known {
+				unknown = append(unknown, key) // 值非法：不覆盖原值，明确报给调用方
+				continue
+			}
+			REPORT_ENABLED = enabled
+			if !enabled {
+				nodeDrainReportData()
+			}
 		case "report-url":
 			REPORT_URL = v
 		case "report-token":
@@ -353,6 +365,7 @@ func configSnapshot() map[string]any {
 		"access-log":              ACCESS_LOG,
 		"max-response-body":       MAX_RESPONSE_BODY,
 		"memory-limit":            MEMORY_LIMIT,
+		"report-enabled":          REPORT_ENABLED,
 		"report-url":              REPORT_URL,
 		"report-interval-seconds": REPORT_INTERVAL,
 	}

@@ -25,6 +25,9 @@ import (
 // 两条来源都要上报：
 //   - HTTP 接口收到的请求（/v1/*）→ nodeReportMiddleware 计数
 //   - 中间件经 WS 下发的拨测（probe）→ nodeRecordWSProbe 计数
+//
+// 总开关 REPORT_ENABLED（report-enabled / REPORT_ENABLED，缺省开）同时管住两条来源与两条通道：
+// 关闭后入口直接不计数、不缓冲明细，周期循环也会丢掉关停前残留的数据；重新打开从干净状态开始。
 
 const (
 	reportMaxProbes = 500
@@ -80,7 +83,7 @@ func startNodeReporter() {
 	}
 	nodeProbeCh = make(chan nodeProbeRec, 2048)
 	go nodeReportLoop()
-	slog.Info("node reporter enabled", "ws", WS_URL != "", "httpFallback", REPORT_URL, "interval", REPORT_INTERVAL)
+	slog.Info("node reporter enabled", "enabled", REPORT_ENABLED, "ws", WS_URL != "", "httpFallback", REPORT_URL, "interval", REPORT_INTERVAL)
 }
 
 // nodeReportMiddleware 已移至 main.go（与 tokenCheck 放在一起，见该文件「鉴权 / 上报中间件」段）。
@@ -90,7 +93,7 @@ func startNodeReporter() {
 // 中间件已不在转发路径上计数，WS 下发的拨测同样由本节点上报（唯一记录者）；
 // requestId 只作为明细的关联标识带出，不参与归属判断。
 func nodeRecordWSProbe(requestID, apiType, raw string, query map[string]string, status int, latency time.Duration) {
-	if apiType == "" {
+	if !REPORT_ENABLED || apiType == "" {
 		return
 	}
 	nodeRecordAPI(apiType, status, latency)
@@ -112,6 +115,9 @@ func nodeRecordWSProbe(requestID, apiType, raw string, query map[string]string, 
 }
 
 func nodeRecordAPI(apiType string, status int, latency time.Duration) {
+	if !REPORT_ENABLED {
+		return
+	}
 	ms := latency.Milliseconds()
 	nodeStatsMu.Lock()
 	v, ok := nodeStats[apiType]
@@ -131,7 +137,7 @@ func nodeRecordAPI(apiType string, status int, latency time.Duration) {
 }
 
 func nodeRecordProbe(rec nodeProbeRec) {
-	if nodeProbeCh == nil {
+	if !REPORT_ENABLED || nodeProbeCh == nil {
 		return
 	}
 	select {
@@ -197,11 +203,31 @@ func nodeAPIFromPath(c fiber.Ctx) (apiType, raw string) {
 	return strings.Clone(apiType), strings.Clone(raw)
 }
 
+// nodeDrainReportData 丢弃已缓冲的统计与明细（关闭上报时调用）。
+// 入口处已有 REPORT_ENABLED 守卫，这里主要清理关停前残留的数据，
+// 避免重新打开后把关闭期间的旧统计/旧明细补报出去。
+func nodeDrainReportData() {
+	nodeStatsMu.Lock()
+	nodeStats = make(map[string]*nodeStatVal, len(nodeStats))
+	nodeStatsMu.Unlock()
+	for nodeProbeCh != nil {
+		select {
+		case <-nodeProbeCh:
+		default:
+			return
+		}
+	}
+}
+
 // nodeReportLoop 周期上报：WS 在线走 WS 广播（所有已注册中间件），否则 HTTP POST 收集中心
 func nodeReportLoop() {
 	ticker := time.NewTicker(time.Duration(REPORT_INTERVAL) * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
+		if !REPORT_ENABLED {
+			nodeDrainReportData()
+			continue
+		}
 		payload := nodeBuildPayload()
 		if payload == nil {
 			continue
