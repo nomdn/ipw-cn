@@ -186,9 +186,9 @@ async function waitForRestart() {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1200px] px-[30px] py-5 pb-14">
+  <div class="mx-auto max-w-[1200px] px-4 py-5 pb-14 sm:px-[30px]">
     <header class="rise-in flex flex-wrap items-center justify-between gap-4">
-      <h1 class="text-[32px] font-medium leading-10 tracking-tight">{{ title }}</h1>
+      <h1 class="text-[24px] font-medium leading-9 tracking-tight sm:text-[32px] sm:leading-10">{{ title }}</h1>
       <Button v-if="props.mode === 'admins'" size="sm" class="h-8 gap-1.5" @click="openAdd">
         <PlusIcon class="size-4" />
         新增管理员
@@ -258,7 +258,7 @@ async function waitForRestart() {
       <div
         v-for="(row, i) in instanceRows"
         :key="row.label"
-        class="flex items-center justify-between gap-6 px-[30px] py-4"
+        class="flex items-center justify-between gap-6 px-4 py-4 sm:px-[30px]"
         :class="i > 0 ? 'border-t' : ''"
       >
         <span class="text-sm">{{ row.label }}</span>
@@ -268,7 +268,7 @@ async function waitForRestart() {
 
     <!-- 控制台自更新：当前版本 / 最新版本 / 检查与立即更新 -->
     <div class="rise-in mt-5 rounded-[10px] border bg-card" style="animation-delay: 100ms">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b px-[30px] py-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-[30px]">
         <div>
           <h2 class="text-base font-medium">控制台自更新</h2>
           <p class="mt-0.5 text-xs text-muted-foreground">从 GitHub Release 下载与当前平台匹配的版本，校验后替换自身并重启。</p>
@@ -301,7 +301,7 @@ async function waitForRestart() {
         </div>
       </div>
 
-      <div class="grid gap-x-6 gap-y-3 px-[30px] py-4 sm:grid-cols-2">
+      <div class="grid gap-x-6 gap-y-3 px-4 py-4 sm:grid-cols-2 sm:px-[30px]">
         <div class="flex items-center justify-between gap-4">
           <span class="text-sm text-muted-foreground">当前版本</span>
           <span class="font-mono text-sm">{{ ota?.currentVersion || otaConfig?.currentVersion || '本地构建' }}</span>

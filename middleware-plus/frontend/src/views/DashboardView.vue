@@ -115,10 +115,10 @@ function formatClock(minute: number) {
 </script>
 
 <template>
-  <div class="px-[30px] py-5 pb-14">
+  <div class="mx-auto max-w-[1200px] px-4 py-5 pb-14 sm:px-[30px]">
     <header class="flex flex-wrap items-center justify-between gap-4">
       <div class="flex items-center gap-3">
-        <h1 class="text-[32px] font-medium leading-10 tracking-tight">概览</h1>
+        <h1 class="text-[24px] font-medium leading-9 tracking-tight sm:text-[32px] sm:leading-10">概览</h1>
       </div>
 
       <div class="flex items-center gap-2">
@@ -147,7 +147,7 @@ function formatClock(minute: number) {
 
     <!-- 第一排：一张卡内 4 等分 -->
     <section class="rise-in mt-5 rounded-[10px] border bg-card">
-      <div class="grid md:grid-cols-2 xl:grid-cols-4 xl:divide-x xl:divide-border">
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 xl:divide-x xl:divide-border">
         <div v-for="k in kpis" :key="k.label" class="p-5">
           <div class="text-xs text-muted-foreground">{{ k.label }}</div>
           <div class="mt-2 text-[32px] font-medium leading-none tracking-tight">
@@ -173,7 +173,7 @@ function formatClock(minute: number) {
     </section>
 
     <!-- 第三排：趋势 + 状态码，两列等分 -->
-    <section class="rise-in mt-5 grid gap-5 lg:grid-cols-2" style="animation-delay: 120ms">
+    <section class="rise-in mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2" style="animation-delay: 120ms">
       <div class="rounded-[10px] border bg-card">
         <div class="flex items-start justify-between gap-4 px-7 pt-5">
           <div>

@@ -199,7 +199,7 @@ init()
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1200px] px-[30px] py-5 pb-16">
+  <div class="mx-auto max-w-[1200px] px-4 py-5 pb-16 sm:px-[30px]">
     <header class="flex flex-wrap items-start justify-between gap-3">
       <!-- 标题块吃掉剩余宽度：说明文字自己换行，右侧按钮组不会被挤到第二行 -->
       <div class="min-w-0 flex-1">
@@ -212,7 +212,7 @@ init()
           }}
         </p>
       </div>
-      <div class="flex shrink-0 items-center gap-2">
+      <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
         <div class="flex rounded-[6px] border p-0.5">
           <button
             v-for="m in MODES"
@@ -225,14 +225,16 @@ init()
           </button>
         </div>
         <template v-if="mode === 'single'">
-          <Select v-model="nodeId">
-            <SelectTrigger size="sm" class="h-[34px] min-w-[210px] rounded-[6px] text-sm">
-              <SelectValue placeholder="选择节点" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="n in nodes" :key="n.id" :value="n.id">{{ n.label }} · {{ n.id }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <div class="w-full sm:w-[210px]">
+            <Select v-model="nodeId">
+              <SelectTrigger size="sm" class="h-[34px] w-full rounded-[6px] text-sm">
+                <SelectValue placeholder="选择节点" />
+              </SelectTrigger>
+              <SelectContent class="max-w-[min(92vw,320px)]">
+                <SelectItem v-for="n in nodes" :key="n.id" :value="n.id">{{ n.label }} · {{ n.id }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <Button variant="outline" class="h-[34px] gap-1.5 rounded-[6px] px-3 text-sm" :disabled="loading || !nodeId" @click="load()">
             <RefreshCwIcon class="size-4" :class="loading ? 'animate-spin' : ''" />
             刷新
@@ -305,7 +307,7 @@ init()
 
         <div class="divide-y">
           <div class="flex flex-wrap items-start gap-4 px-6 py-3">
-            <div class="w-[150px] shrink-0 pt-2 text-sm">目标版本</div>
+            <div class="w-full shrink-0 text-sm sm:w-[150px] sm:pt-2">目标版本</div>
             <div class="min-w-0 flex-1">
               <input
                 v-model="version"
@@ -317,7 +319,7 @@ init()
           </div>
 
           <div class="flex flex-wrap items-start gap-4 px-6 py-3">
-            <div class="w-[150px] shrink-0 pt-2 text-sm">资产基址</div>
+            <div class="w-full shrink-0 text-sm sm:w-[150px] sm:pt-2">资产基址</div>
             <div class="min-w-0 flex-1">
               <input
                 v-model="assetBase"
@@ -336,7 +338,7 @@ init()
 
           <template v-if="advanced">
             <div class="flex flex-wrap items-start gap-4 px-6 py-3">
-              <div class="w-[150px] shrink-0 pt-2 text-sm">直发地址</div>
+              <div class="w-full shrink-0 text-sm sm:w-[150px] sm:pt-2">直发地址</div>
               <div class="min-w-0 flex-1">
                 <input
                   v-model="directUrl"
@@ -347,7 +349,7 @@ init()
               </div>
             </div>
             <div class="flex flex-wrap items-start gap-4 px-6 py-3">
-              <div class="w-[150px] shrink-0 pt-2 text-sm">sha256</div>
+              <div class="w-full shrink-0 text-sm sm:w-[150px] sm:pt-2">sha256</div>
               <div class="min-w-0 flex-1">
                 <input
                   v-model="sha256"
@@ -416,7 +418,7 @@ init()
         </div>
         <div v-else class="divide-y">
           <div v-for="t in info.tasks" :key="t.id" class="flex flex-wrap items-start gap-3 px-6 py-3">
-            <div class="w-[92px] shrink-0 text-sm">{{ t.kind === 'ota' ? 'OTA 升级' : '重启节点' }}</div>
+            <div class="w-full shrink-0 text-sm sm:w-[92px]">{{ t.kind === 'ota' ? 'OTA 升级' : '重启节点' }}</div>
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
                 <Badge :variant="taskBadgeVariant(t)" class="rounded-full px-2 py-0 text-[11px] font-normal">{{ stageLabel(t) }}</Badge>

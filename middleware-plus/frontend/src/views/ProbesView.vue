@@ -39,9 +39,9 @@ function statusTone(status: number) {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1200px] px-[30px] py-5 pb-14">
+  <div class="mx-auto max-w-[1200px] px-4 py-5 pb-14 sm:px-[30px]">
     <header class="rise-in flex flex-wrap items-center justify-between gap-4">
-      <h1 class="text-[32px] font-medium leading-10 tracking-tight">{{ title }}</h1>
+      <h1 class="text-[24px] font-medium leading-9 tracking-tight sm:text-[32px] sm:leading-10">{{ title }}</h1>
       <span class="text-xs text-muted-foreground">{{ windowNote }}</span>
     </header>
 

@@ -406,11 +406,11 @@ watch(nodes, (list) => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1200px] px-[30px] py-5 pb-24">
+  <div class="mx-auto max-w-[1200px] px-4 py-5 pb-24 sm:px-[30px]">
     <header class="rise-in flex flex-wrap items-start justify-between gap-4">
       <!-- 标题块吃掉剩余宽度：说明文字自己换行，右侧按钮组不会被挤到第二行 -->
       <div class="min-w-0 flex-1">
-        <h1 class="text-[32px] font-medium leading-10 tracking-tight">节点配置</h1>
+        <h1 class="text-[24px] font-medium leading-9 tracking-tight sm:text-[32px] sm:leading-10">节点配置</h1>
         <p class="mt-1 text-xs text-muted-foreground">
           {{
             mode === 'batch'
@@ -419,7 +419,7 @@ watch(nodes, (list) => {
           }}
         </p>
       </div>
-      <div class="flex shrink-0 items-center gap-2">
+      <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
         <NodePoolExport :node-ids="exportIds" />
         <div class="flex rounded-[6px] border p-0.5">
           <button
@@ -433,16 +433,18 @@ watch(nodes, (list) => {
           </button>
         </div>
         <template v-if="mode === 'single'">
-          <Select v-model="nodeId">
-            <SelectTrigger size="sm" class="h-[34px] w-[220px] rounded-[6px] text-sm">
-              <SelectValue :placeholder="nodes.length ? '选择节点' : '还没有节点'" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="n in nodes" :key="n.id" :value="n.id">
-                {{ n.label }} · {{ n.id }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
+          <div class="w-full sm:w-[220px]">
+            <Select v-model="nodeId">
+              <SelectTrigger size="sm" class="h-[34px] w-full rounded-[6px] text-sm">
+                <SelectValue :placeholder="nodes.length ? '选择节点' : '还没有节点'" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="n in nodes" :key="n.id" :value="n.id">
+                  {{ n.label }} · {{ n.id }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <Button variant="ghost" size="icon-sm" title="重新读取" :disabled="!nodeId || loading" @click="load">
             <RefreshCwIcon class="size-4" :class="loading ? 'animate-spin' : ''" />
           </Button>
@@ -545,7 +547,7 @@ watch(nodes, (list) => {
         <div class="divide-y">
           <!-- 托管地址：节点真正会去拉的那个 URL -->
           <div class="flex flex-wrap items-start gap-4 px-6 py-3">
-            <div class="w-[150px] shrink-0 pt-2 text-sm">托管地址</div>
+            <div class="w-full shrink-0 text-sm sm:w-[150px] sm:pt-2">托管地址</div>
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap gap-2">
                 <input
@@ -586,7 +588,7 @@ watch(nodes, (list) => {
 
           <!-- 对外地址：反向代理 / 容器端口映射时，自动推断的地址节点往往连不上 -->
           <div class="flex flex-wrap items-start gap-4 px-6 py-3">
-            <div class="w-[150px] shrink-0 pt-2 text-sm">托管对外地址</div>
+            <div class="w-full shrink-0 text-sm sm:w-[150px] sm:pt-2">托管对外地址</div>
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap gap-2">
                 <input
@@ -615,7 +617,7 @@ watch(nodes, (list) => {
             节点实际的远端配置字段（保存「托管」后这里会变成上面的托管地址；改成别的地址即视为不使用本平台托管）
           </div>
           <div v-for="f in REMOTE_FIELDS" :key="f.key" class="flex flex-wrap items-start gap-4 px-6 py-3">
-            <div class="w-[150px] shrink-0 pt-2 text-sm">
+            <div class="w-full shrink-0 text-sm sm:w-[150px] sm:pt-2">
               {{ f.label }}
               <Badge v-if="isRemoteProtected(f.key)" variant="outline" class="ml-1 rounded-full px-1.5 py-0 text-[10px] font-normal">受保护</Badge>
             </div>
@@ -644,7 +646,7 @@ watch(nodes, (list) => {
         </div>
         <div class="divide-y">
           <div v-for="f in g.fields" :key="f.key" class="flex flex-wrap items-start gap-4 px-6 py-3">
-            <div class="w-[150px] shrink-0 pt-2 text-sm">
+            <div class="w-full shrink-0 text-sm sm:w-[150px] sm:pt-2">
               {{ f.label }}
               <Badge v-if="isRestart(f.key)" variant="outline" class="ml-1 rounded-full border-foreground/30 px-1.5 py-0 text-[10px] font-normal text-foreground">需重启</Badge>
             </div>
