@@ -17,6 +17,10 @@ const proxy = {
   // 业务转发口（GET 专用）：/v1/<节点>/<api>/<目标>，两条前缀等价，都进 middlewareHandler
   '/v1': { target: API, changeOrigin: true },
   '/middleware': { target: API, changeOrigin: true },
+  // 公开节点池接口。这里必须精确匹配：控制台自己的页面路由就挂在 /nodes/ 下
+  // （/nodes/list、/nodes/config 等），前缀代理会把页面导航一起转给后端。
+  // 键以 ^ 开头时 vite 按正则匹配整段 url（含 query），所以要带上 query 的容错。
+  '^/nodes/?(?:\\?.*)?$': { target: API, changeOrigin: true },
   // 节点侧接口：拨测明细/统计上报、托管配置的公开读取（鉴权靠 URL 里的 token）
   '/report': { target: API, changeOrigin: true },
   '/remote-config': { target: API, changeOrigin: true },

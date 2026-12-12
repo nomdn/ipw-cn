@@ -172,6 +172,10 @@ jobs:
           curl -sf -H 'Accept: application/json' http://127.0.0.1:8080/nodes \
             | grep -q 'APIBaseURL' || { echo "::error::/nodes 未返回节点池 JSON"; docker logs mp-smoke; exit 1; }
 
+          # 控制台页面不能被 /nodes 代理误伤：/nodes/list 这类前端路由必须还是 SPA 的 HTML
+          curl -sf http://127.0.0.1:8080/nodes/list \
+            | grep -q 'id="app"' || { echo "::error::/nodes/list 未返回控制台 HTML（/nodes 的 location 范围过宽）"; docker logs mp-smoke; exit 1; }
+
           # 节点 WS 接入口 /ws 必须落到 8092：不带升级头时后端返回握手错误，
           # 绝不能是 200 的 index.html（SPA fallback 吞掉路由的典型症状）
           if curl -s http://127.0.0.1:8080/ws | grep -qi '<html'; then
