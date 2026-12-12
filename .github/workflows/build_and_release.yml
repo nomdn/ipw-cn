@@ -230,6 +230,55 @@ jobs:
                 cp src/setting.json.example dist/setting.json.example
                 cp middleware-go/setting.json.example dist/middleware.setting.json.example
 
+            - name: Build release body from CHANGELOG
+              id: notes
+              env:
+                VERSION: ${{ github.ref_name }}
+              run: |
+                set -euo pipefail
+                python3 - <<'PY'
+                import os
+                import re
+                from pathlib import Path
+
+                version = os.environ["VERSION"]
+                number = version.lstrip("v")
+                text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+                # 标题形如 ## [v4.7.0] - 2026-12-09；兼容 [4.7.0] 写法
+                match = re.search(
+                    rf"^## \[v?{re.escape(number)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+                    text, re.M | re.S,
+                )
+                section = match.group(1).strip() if match else ""
+
+                footer = """## 配置文件说明
+
+                Release 附带配置文件（**.example** 后缀用于标识，需重命名后使用）：
+
+                | 发布文件 | 重命名为 | 放置位置 |
+                |----------|----------|----------|
+                | `setting.json.example` | `setting.json` | 主程序（后端测试节点）同目录 |
+                | `middleware.setting.json.example` | `setting.json` | `middleware-go/` 目录 |
+
+                ```bash
+                # 后端测试节点
+                cp setting.json.example setting.json
+
+                # 独立中间件
+                cp middleware.setting.json.example middleware-go/setting.json
+                ```
+                """
+
+                body = f"## 变更内容\n\n{section}\n\n---\n\n{footer}" if section else footer
+                Path("release-body.md").write_text(body, encoding="utf-8")
+                found = "true" if section else "false"
+                if not section:
+                    print(f"::warning::CHANGELOG.md 中未找到 {version} 段落，本次回退到自动生成的 Release Notes")
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                    out.write(f"found={found}\n")
+                print(f"release body ready ({len(body)} chars), changelog section found: {found}")
+                PY
+
             - name: Release
               uses: softprops/action-gh-release@v3
               with:
@@ -237,30 +286,8 @@ jobs:
                 tag_name: ${{ github.ref_name }}
                 token: ${{ secrets.MINT_TOKEN }}
 
-                generate_release_notes: true
-                body: |
-                  ## 配置文件说明
-
-                  Release 附带配置文件（**.example** 后缀用于标识，需重命名后使用）：
-
-                  | 发布文件 | 重命名为 | 放置位置 |
-                  |----------|----------|----------|
-                  | `setting.json.example` | `setting.json` | 主程序（后端测试节点）同目录 |
-                  | `middleware.setting.json.example` | `setting.json` | `middleware-go/` 目录 |
-
-                  ```bash
-                  # 后端测试节点
-                  cp setting.json.example setting.json
-
-                  # 独立中间件
-                  cp middleware.setting.json.example middleware-go/setting.json
-                  ```
-
-                  ## 控制台（middleware-plus）
-
-                  `middleware-plus-<系统>-<架构>.tar.gz`（Windows 为 .zip）解压即用：
-                  内含 `middleware-plus` 二进制、控制台前端（`console/`）、配置示例。
-                  Docker 用户直接拉 `ghcr.io/nomdn/ipw-cn/lemon-ipw-middleware-plus`（自带前端和反代，开箱即用）。
-                  二进制部署步骤见 `docs/guide/deploy-middleware-plus.md`。
+                # 抓到 CHANGELOG 段落就用它，没抓到才回退到 GitHub 自动生成的 notes
+                generate_release_notes: ${{ steps.notes.outputs.found != 'true' }}
+                body_path: release-body.md
 
                 files: dist/*
