@@ -168,6 +168,10 @@ jobs:
           code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/remote-config/deadbeef)"
           [ "$code" = "404" ] || { echo "::error::/remote-config 预期 404，实际 $code"; docker logs mp-smoke; exit 1; }
 
+          # 节点列表口：必须返回 JSON（nginx 没配 location /nodes 时会被 SPA fallback 吞成 index.html）
+          curl -sf -H 'Accept: application/json' http://127.0.0.1:8080/nodes \
+            | grep -q 'APIBaseURL' || { echo "::error::/nodes 未返回节点池 JSON"; docker logs mp-smoke; exit 1; }
+
           # 节点 WS 接入口 /ws 必须落到 8092：不带升级头时后端返回握手错误，
           # 绝不能是 200 的 index.html（SPA fallback 吞掉路由的典型症状）
           if curl -s http://127.0.0.1:8080/ws | grep -qi '<html'; then

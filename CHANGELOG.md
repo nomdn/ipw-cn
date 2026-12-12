@@ -2,6 +2,18 @@
 
 本文件记录面向用户/运维的版本变更。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本（SemVer）。
 
+## [v4.8.1] - 2026-12-12
+
+> 修好 middleware-plus 容器里 `/nodes` 被控制台页面吞掉的问题。
+
+### 🐛 修复
+
+- **middleware-plus `/nodes` 返回控制台页面**：容器内置 nginx 没给 `/nodes` 配转发，请求掉进 SPA fallback 拿到 `index.html`，前端拉不到节点池。已补 `location /nodes` 转发到中间件 8091 端口
+
+### ✅ 测试
+
+- Docker 冒烟测试新增 `/nodes` 必须返回节点池 JSON 的断言，防止再漏
+
 ## [v4.8.0] - 2026-12-12
 
 > 中间件对外提供节点池列表，前端可运行时拉取不再写死；arm/v7 镜像构建问题一并修掉。
