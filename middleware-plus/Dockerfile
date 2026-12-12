@@ -87,20 +87,38 @@ RUN set -eux; \
     # mime.types 一起带走：静态资源按扩展名回 Content-Type 要用它
     cp conf/mime.types /out/etc/
 
-# ---------- 阶段 4：运行时 ----------
-FROM alpine:3.21
+# ---------- 阶段 4：辅助——证书/时区/用户/目录（构建机原生平台） ----------
+# arm/v7 目标架构的用户态是 32 位 ARM，arm64 构建机不保证能直接执行——运行阶段一旦有
+# RUN（apk/adduser/chmod/chown），缓存失效那次就会 exec format error（同 middleware-go
+# 的 c287e74 修复）。把需要执行指令的准备工作都放到 $BUILDPLATFORM 阶段，运行阶段零 RUN。
+FROM --platform=$BUILDPLATFORM alpine:3.21 AS runtime-files
 RUN apk add --no-cache ca-certificates tzdata \
-    && adduser -D -H -s /sbin/nologin appuser
-COPY --from=nginx-build /out/nginx /usr/local/bin/nginx
+    && adduser -D -H -s /sbin/nologin appuser \
+    && mkdir -p /app/data /etc/nginx
+
+# ---------- 阶段 5：运行时（零 RUN） ----------
+FROM alpine:3.21
+
+# 证书、时区与用户条目（架构无关，从构建机原生平台拷入）
+COPY --from=runtime-files /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=runtime-files /usr/share/zoneinfo /usr/share/zoneinfo
+COPY --from=runtime-files /etc/passwd /etc/passwd
+COPY --from=runtime-files /etc/shadow /etc/shadow
+COPY --from=runtime-files /etc/group /etc/group
+
+# 可写目录：entrypoint 要写 /app 下的 setting.json 与 /etc/nginx 下的 nginx.conf。
+# --chown 由构建器设置元数据，不在目标架构执行指令。/tmp 保留 alpine 默认 1777，nginx.pid 照常可写。
+COPY --from=runtime-files --chown=appuser:appuser /app /app
+COPY --from=runtime-files --chown=appuser:appuser /etc/nginx /etc/nginx
+
+# 各阶段产物；--chmod 替代原 chmod +x RUN，同样不执行目标架构指令
+COPY --from=nginx-build --chmod=0755 /out/nginx /usr/local/bin/nginx
 COPY --from=nginx-build /out/etc/mime.types /etc/nginx/mime.types
 COPY docker/nginx.conf /etc/nginx/nginx.conf.template
-COPY docker/entrypoint.sh /entrypoint.sh
+COPY --chmod=0755 docker/entrypoint.sh /entrypoint.sh
 COPY --from=frontend /src/frontend/dist /app/console
-COPY --from=build /out/middleware-plus /app/middleware-plus
+COPY --from=build --chmod=0755 /out/middleware-plus /app/middleware-plus
 COPY setting.json.example /app/setting.json.example
-RUN chmod +x /entrypoint.sh /app/middleware-plus /usr/local/bin/nginx \
-    && mkdir -p /app/data \
-    && chown -R appuser /app /etc/nginx /tmp
 # 容器内固定端口：API 8091 / WS 8092（nginx.conf 按 127.0.0.1:8091|8092 写死）；
 # CONSOLE_PORT 只改 nginx 对外监听。TRUSTED_PROXIES 默认信任本机反代，限流才按真实客户端 IP 分桶
 ENV PORT=8091 \
