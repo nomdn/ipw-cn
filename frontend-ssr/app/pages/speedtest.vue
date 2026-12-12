@@ -9,6 +9,7 @@ import { ogImageMeta, siteUrl } from '../../utils/seo'
 import { ref, onMounted, computed, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { config } from '../../config/index';
+import { useNodePool } from '../composables/useNodeList';
 import { useMiddlewareFetch } from '../../utils/middleware';
 import { encodeTargetPath, extractTarget, formatTime, formatSpeed, formatSize, getStatusCodeClass, withQuery } from '../../utils/tools';
 import AdvancedOptions from '../components/AdvancedOptions.vue';
@@ -80,8 +81,11 @@ const serverResults = ref<ServerResult[]>([])
 // 避免页面加载时自动发请求浪费资源。
 // =============================================
 
+// 页面内常量：优先远程 NodeList（useState 全局共享），未配置/失败回退 config
+const { dualStackList, ipv4List } = useNodePool()
+
 /** 双栈服务器：同时支持 IPv4/IPv6 的节点 */
-const dualStackFetches = config.APIBaseURL.DualStack.map((server) => {
+const dualStackFetches = dualStackList.value.map((server) => {
   const url = computed(() => withQuery("/middleware/" + server.id + "/speed/v4/" + encodeTargetPath(domain.value), adv.value?.query() ?? {}));
   const { data, error: fetchError, execute } = useMiddlewareFetch(url, {
     immediate: false,
@@ -91,7 +95,7 @@ const dualStackFetches = config.APIBaseURL.DualStack.map((server) => {
 });
 
 /** IPv4 专用服务器：仅支持 IPv4 的节点 */
-const ipv4Fetches = config.APIBaseURL.IPv4.map((server) => {
+const ipv4Fetches = ipv4List.value.map((server) => {
   const url = computed(() => withQuery("/middleware/" + server.id + "/speed/v4/" + encodeTargetPath(domain.value), adv.value?.query() ?? {}));
   const { data, error: fetchError, execute } = useMiddlewareFetch(url, {
     immediate: false,

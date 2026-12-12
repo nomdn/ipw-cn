@@ -9,6 +9,7 @@ import { ogImageMeta, siteUrl } from '../../utils/seo'
 import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { config } from '../../config/index';
+import { useNodePool } from '../composables/useNodeList';
 import { useMiddlewareFetch } from '../../utils/middleware';
 import { extractHost, withQuery } from '../../utils/tools';
 import AdvancedOptions from '../components/AdvancedOptions.vue';
@@ -89,9 +90,12 @@ const adv = ref<InstanceType<typeof AdvancedOptions> | null>(null)
 // 查询序号：连续点击时旧查询的结果不允许写入新查询的结果表
 let queryId = 0
 
+// 页面内常量：优先远程 NodeList（useState 全局共享），未配置/失败回退 config
+const { dualStackList, ipv4List } = useNodePool()
+
 const allServers = [
-  ...config.APIBaseURL.DualStack.map((s: ServerConfig) => ({ ...s, type: 'DualStack' })),
-  ...config.APIBaseURL.IPv4.map((s: ServerConfig) => ({ ...s, type: 'IPv4' }))
+  ...dualStackList.value.map((s: ServerConfig) => ({ ...s, type: 'DualStack' })),
+  ...ipv4List.value.map((s: ServerConfig) => ({ ...s, type: 'IPv4' }))
 ];
 
 const tcpingFetches = allServers.map((server) => {
@@ -107,7 +111,7 @@ function initServerResults() {
   const results: ServerResult[] = []
 
   // 与 allServers 顺序保持一致：DualStack → IPv4
-  config.APIBaseURL.DualStack.forEach((server: ServerConfig) => {
+  dualStackList.value.forEach((server: ServerConfig) => {
     results.push({
       label: server.label,
       loading: false,
@@ -115,7 +119,7 @@ function initServerResults() {
     })
   })
   
-  config.APIBaseURL.IPv4.forEach((server: ServerConfig) => {
+  ipv4List.value.forEach((server: ServerConfig) => {
     results.push({
       label: server.label,
       loading: false,

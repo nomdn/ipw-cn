@@ -35,6 +35,11 @@ const config = {
 
         // "https://middleware-2.wsmdn.top/",
     ],
+    // 中间件节点列表接口：GET /nodes，返回格式与本文件的节点池结构一致，供前端拉取节点列表。
+    NodeListAPI: <string[]>[
+        "https://middleware-1.api-ipw.wsmdn.top/nodes",
+        "https://boce-api.api-ipw.wsmdn.top/nodes"
+    ],
     // Umami 统计
     umamiHost: "https://umami.wsmdn.top/",
     umamiScriptUrl: "https://umami.wsmdn.top/zako.js",
@@ -57,6 +62,12 @@ const config = {
     // ---- 节点池结构 ----
     // IPLocationAPI：IP 归属查询（location / asn）上游节点池（纯数组，无栈区分）
     IPLocationAPI: [
+        // 双栈主节点：经 EO 域名直连
+        {
+            label: "美国 凤凰城 OCI",
+            id: "america-phoenix-oci",
+            url: "https://america-phoenix-oci.api-ipw.wsmdn.top/"
+        },
         {
             label: "中国 四川 沙渠 电信[ZFC]",
             id: "cn2-sichuan",
@@ -133,6 +144,12 @@ const config = {
             // }
         ],
         DualStack: [
+            // 双栈主节点：经 EO 域名直连
+            {
+                label: "美国 凤凰城 OCI",
+                id: "america-phoenix-oci",
+                url: "https://america-phoenix-oci.api-ipw.wsmdn.top/"
+            },
             {
                 label: "中国 江苏 移动",
                 id: "cn-jiangsu",

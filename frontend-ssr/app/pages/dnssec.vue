@@ -4,6 +4,7 @@ import { useMiddlewareFetch } from '../../utils/middleware';
 import { ref, onMounted, computed, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { config } from '../../config/index'
+import { useNodePool } from '../composables/useNodeList'
 import { isIPv6 } from 'is-ip'
 
 
@@ -72,10 +73,13 @@ const userIP = ref('')
 // 查询序号：连续点击时旧查询的结果不允许写入新查询的结果表
 let queryId = 0
 
+// 三个页面内常量：优先远程 NodeList（useState 全局共享），未配置/失败回退 config
+const { dualStackList, ipv4List, ipv6List } = useNodePool()
+
 const apiList = [
-  ...config.APIBaseURL.DualStack,
-  ...config.APIBaseURL.IPv4,
-  ...config.APIBaseURL.IPv6
+  ...dualStackList.value,
+  ...ipv4List.value,
+  ...ipv6List.value
 ]
 
 const dnssecFetches = apiList.map((server) => {

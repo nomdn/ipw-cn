@@ -9,6 +9,7 @@ import { ogImageMeta, siteUrl } from '../../utils/seo'
 import { ref, onMounted, onBeforeUnmount, computed, nextTick, watch } from 'vue';
 import { isIPv6 } from 'is-ip';
 import {config} from '../../config/index';
+import { useNodePool } from '../composables/useNodeList'
 import { useMiddlewareFetch } from '../../utils/middleware';
 import { CircleCheckFilled, CircleCloseFilled } from '@element-plus/icons-vue';
 import { useRoute } from 'vue-router'
@@ -93,7 +94,9 @@ const { data: html } = await useAsyncData(
   // （首页那处模板有 v-else 分支，所以那边默认值必须留空，两处不可照抄。）
   { default: () => code },
 );
-const apiList = config.IPLocationAPI
+// 优先远程 NodeList（useState 全局共享），未配置/失败回退 config
+const { ipLocationList } = useNodePool()
+const apiList = ipLocationList.value
 const currentApiIndex = ref(0)
 const backendID = computed(() => apiList[currentApiIndex.value]?.id || '')
 const ipAddress = ref('');

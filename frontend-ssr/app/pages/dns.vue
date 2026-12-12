@@ -3,6 +3,7 @@ import { ogImageMeta, siteUrl } from '../../utils/seo'
 import { ref, onMounted, computed, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { config } from '../../config/index';
+import { useNodePool } from '../composables/useNodeList';
 import { useMiddlewareFetch } from '../../utils/middleware';
 import { isIPv6 } from 'is-ip';
 import { formatTime, withQuery } from '../../utils/tools';
@@ -79,10 +80,13 @@ const recordTypes = [
 // 高级选项：DNS 拨测问的就是真实解析结果，只取 DNS 服务器（dns4/dns6），不支持强制解析
 const adv = ref<InstanceType<typeof AdvancedOptions> | null>(null)
 
+// 三个页面内常量：优先远程 NodeList（useState 全局共享），未配置/失败回退 config
+const { dualStackList, ipv4List, ipv6List } = useNodePool()
+
 const dnsServerFetches = [
-  ...config.APIBaseURL.DualStack,
-  ...config.APIBaseURL.IPv4,
-  ...config.APIBaseURL.IPv6
+  ...dualStackList.value,
+  ...ipv4List.value,
+  ...ipv6List.value
 ].map((server) => {
   const url = computed(() => withQuery("/middleware/" + server.id + "/dns/" + recordType.value + "/" + encodeURIComponent(domain.value), adv.value?.query() ?? {}));
   const { data, error, execute } = useMiddlewareFetch(url, {

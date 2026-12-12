@@ -9,6 +9,7 @@ import { ogImageMeta, siteUrl } from '../../utils/seo'
 import { ref, onMounted, computed, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { config } from '../../config/index';
+import { useNodePool } from '../composables/useNodeList';
 import { useMiddlewareFetch } from '../../utils/middleware';
 import { isIPv6 } from 'is-ip';
 import { extractHost, withQuery } from '../../utils/tools';
@@ -90,9 +91,12 @@ const adv = ref<InstanceType<typeof AdvancedOptions> | null>(null)
 // 查询序号：连续点击时旧查询的结果不允许写入新查询的结果表
 let queryId = 0
 
+// 页面内常量：优先远程 NodeList（useState 全局共享），未配置/失败回退 config
+const { dualStackList, ipv6List } = useNodePool()
+
 const allServers = [
-  ...config.APIBaseURL.DualStack.map((s: ServerConfig) => ({ ...s, type: 'DualStack' })),
-  ...config.APIBaseURL.IPv6.map((s: ServerConfig) => ({ ...s, type: 'IPv6' }))
+  ...dualStackList.value.map((s: ServerConfig) => ({ ...s, type: 'DualStack' })),
+  ...ipv6List.value.map((s: ServerConfig) => ({ ...s, type: 'IPv6' }))
 ];
 
 const tcpingFetches = allServers.map((server) => {
@@ -107,7 +111,7 @@ const tcpingFetches = allServers.map((server) => {
 function initServerResults() {
   const results: ServerResult[] = []
   
-  config.APIBaseURL.DualStack.forEach((server: ServerConfig) => {
+  dualStackList.value.forEach((server: ServerConfig) => {
     results.push({
       label: server.label,
       loading: false,
@@ -115,7 +119,7 @@ function initServerResults() {
     })
   })
   
-  config.APIBaseURL.IPv6.forEach((server: ServerConfig) => {
+  ipv6List.value.forEach((server: ServerConfig) => {
     results.push({
       label: server.label,
       loading: false,
