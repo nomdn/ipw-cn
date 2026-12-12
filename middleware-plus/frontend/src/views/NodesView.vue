@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { CheckIcon, CircleAlertIcon, MapPinIcon, PlusIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, Trash2Icon } from '@lucide/vue'
+import { CheckIcon, CircleAlertIcon, GripVerticalIcon, MapPinIcon, PlusIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, Trash2Icon } from '@lucide/vue'
 import { api } from '../api'
 import { useStats, type NodeRow } from '../useStats'
+import { NODE_ORDER_TIP, useNodeOrder } from '../lib/nodeOrder'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,6 +45,14 @@ const filtered = computed(() => {
 const title = computed(() =>
   props.mode === 'auth' ? `${filtered.value.length} 个节点凭据` : `${filtered.value.length} 个节点`,
 )
+
+/* ---------------- 节点池顺序（拖拽） ---------------- */
+
+// 拖拽只在「节点列表」页启用，且搜索过滤时不启用：
+// drop 按 filtered 的下标重排、提交的是完整列表的 id 顺序，过滤后下标与完整列表对不上会排错。
+const order = useNodeOrder()
+const { dragFrom, dragOver, saving: orderSaving, error: orderError, onDragStart, onDragOver, onDrop, reset: resetDrag } = order
+const canDrag = computed(() => props.mode === 'list' && !keyword.value.trim() && !orderSaving.value)
 
 /* ---------------- 新增节点 ---------------- */
 
@@ -325,6 +334,15 @@ async function submit() {
       {{ deleteError }}
     </p>
 
+    <!-- 顺序即优先级：拖动改变转发时的重试顺序，保存到 nodes.sort_order -->
+    <div v-if="props.mode === 'list' && nodes.length > 1" class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <GripVerticalIcon class="size-3.5 shrink-0" />
+      <span>{{ NODE_ORDER_TIP }}</span>
+      <span v-if="keyword.trim()" class="text-foreground">搜索过滤时暂不可拖动</span>
+      <span v-else-if="orderSaving" class="text-foreground">正在保存顺序…</span>
+      <span v-else-if="orderError" class="text-destructive">{{ orderError }}</span>
+    </div>
+
     <div class="rise-in mt-4 overflow-hidden rounded-[10px] border bg-card" style="animation-delay: 100ms">
       <Table>
         <TableHeader>
@@ -348,9 +366,27 @@ async function submit() {
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow v-for="n in filtered" :key="n.id">
+          <TableRow
+            v-for="(n, i) in filtered"
+            :key="n.id"
+            :draggable="canDrag"
+            class="transition-colors"
+            :class="[
+              dragFrom === i ? 'opacity-50' : '',
+              dragOver === i && dragFrom !== i ? 'bg-muted/60' : '',
+            ]"
+            @dragstart="onDragStart(i, $event)"
+            @dragover="onDragOver(i, $event)"
+            @drop.prevent="onDrop(i)"
+            @dragend="resetDrag()"
+          >
             <TableCell class="px-6 py-3">
               <div class="flex items-center gap-2">
+                <GripVerticalIcon
+                  v-if="canDrag"
+                  class="size-3.5 shrink-0 cursor-grab text-muted-foreground/50"
+                  aria-hidden="true"
+                />
                 <span class="text-sm font-medium">{{ n.label }}</span>
                 <Badge variant="outline" class="rounded-full px-1.5 py-0 text-[10px] font-normal">{{ n.stack }}</Badge>
                 <Badge v-if="n.location" variant="outline" class="rounded-full border-foreground/30 px-1.5 py-0 text-[10px] font-normal text-foreground">Location</Badge>

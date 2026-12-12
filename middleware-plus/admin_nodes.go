@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 
@@ -192,4 +193,78 @@ func adminDeleteNodeHandler(c fiber.Ctx) error {
 	applyNodes(nodes)
 	log.Printf("[admin] node deleted: %s", id)
 	return c.JSON(fiber.Map{"ok": true, "id": id})
+}
+
+// adminReorderNodesHandler POST /admin/nodes/order —— 重排节点池顺序。
+//
+// 顺序就是优先级：转发按数组顺序重试，/nodes 输出与服务端重建的各栈池都沿用这个顺序。
+// 请求体 {"ids": [...]} 必须提交库中**全部**节点：少传的节点会保留旧的 sort_order，
+// 结果可能落到新顺序中间，优先级与运维看到的列表不一致，所以这里直接拒绝而不是猜。
+func adminReorderNodesHandler(c fiber.Ctx) error {
+	if appDB == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "database not configured"})
+	}
+
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
+	}
+	if len(req.IDs) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ids 不能为空"})
+	}
+
+	nodes, err := loadNodes(appDB)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	known := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		known[n.ID] = true
+	}
+
+	ids := make([]string, 0, len(req.IDs))
+	seen := make(map[string]bool, len(req.IDs))
+	for _, raw := range req.IDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "节点标识不能为空"})
+		}
+		if !known[id] {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "节点不存在：" + id})
+		}
+		if seen[id] {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "重复的节点标识：" + id})
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) != len(nodes) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("需要提交全部 %d 个节点的顺序，收到 %d 个", len(nodes), len(ids)),
+		})
+	}
+
+	tx, err := appDB.Begin()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		if _, err := tx.Exec(q(appDBDriver, `UPDATE nodes SET sort_order = ? WHERE id = ?`), i, id); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	updated, err := loadNodes(appDB)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	applyNodes(updated)
+	log.Printf("[admin] node order updated: %d nodes", len(ids))
+	return c.JSON(fiber.Map{"ok": true, "ids": ids})
 }

@@ -25,6 +25,7 @@ type NodeRecord struct {
 	Location bool   // 独立能力位：同时承接 location / asn 查询，可与拨测并存
 	APIToken string // 明文：注入 Authorization: Bearer
 	WSKey    string // 明文：WS 注册校验
+	Sort     int64  // 池内顺序：转发按数组顺序重试，数值小的优先
 }
 
 // initNodeDB 设置句柄并在启动时把节点信息从库加载到内存。
@@ -46,9 +47,11 @@ func initNodeDB(db *sql.DB) {
 	log.Printf("[db] loaded %d nodes from database", len(nodes))
 }
 
-// loadNodes 读取全部节点。
+// loadNodes 读取全部节点，按池内顺序排列。
+// 顺序即优先级：applyNodes 按这个顺序重建各栈池，转发与 /nodes 输出都沿用数组顺序。
+// sort_order 相等时按 id 兜底——老库刚补列时全是 0，这样顺序与补列前完全一致。
 func loadNodes(db *sql.DB) ([]NodeRecord, error) {
-	rows, err := db.Query(`SELECT id, label, url, ws, stack, location, api_token, ws_key FROM nodes ORDER BY id`)
+	rows, err := db.Query(`SELECT id, label, url, ws, stack, location, api_token, ws_key, sort_order FROM nodes ORDER BY sort_order, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +60,7 @@ func loadNodes(db *sql.DB) ([]NodeRecord, error) {
 	for rows.Next() {
 		var n NodeRecord
 		var ws, loc int
-		if err := rows.Scan(&n.ID, &n.Label, &n.URL, &ws, &n.Stack, &loc, &n.APIToken, &n.WSKey); err != nil {
+		if err := rows.Scan(&n.ID, &n.Label, &n.URL, &ws, &n.Stack, &loc, &n.APIToken, &n.WSKey, &n.Sort); err != nil {
 			return nil, err
 		}
 		n.WS = ws != 0
@@ -101,6 +104,8 @@ func applyNodes(nodes []NodeRecord) {
 }
 
 // saveNode 新增或更新一个节点（token 明文写入），库里改动立即生效于 key 查询。
+// 新增的节点排到池尾（sort_order = 当前最大值 + 1），不插队打乱运维排好的优先级；
+// 更新已有节点时保留原 sort_order——改个 label 或凭据不应该让节点换位置。
 func saveNode(db *sql.DB, n NodeRecord) error {
 	ws, loc := 0, 0
 	if n.WS {
@@ -109,18 +114,26 @@ func saveNode(db *sql.DB, n NodeRecord) error {
 	if n.Location {
 		loc = 1
 	}
-	stmt := `INSERT INTO nodes (id, label, url, ws, stack, location, api_token, ws_key, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	if appDBDriver == "mysql" {
-		stmt += ` ON DUPLICATE KEY UPDATE label=VALUES(label), url=VALUES(url), ws=VALUES(ws),
-			stack=VALUES(stack), location=VALUES(location), api_token=VALUES(api_token),
-			ws_key=VALUES(ws_key), updated_at=VALUES(updated_at)`
-	} else {
-		stmt += ` ON CONFLICT (id) DO UPDATE SET label=excluded.label, url=excluded.url, ws=excluded.ws,
-			stack=excluded.stack, location=excluded.location, api_token=excluded.api_token,
-			ws_key=excluded.ws_key, updated_at=excluded.updated_at`
+
+	var exists int
+	if err := db.QueryRow(q(appDBDriver, `SELECT COUNT(1) FROM nodes WHERE id = ?`), n.ID).Scan(&exists); err != nil {
+		return err
 	}
-	_, err := db.Exec(q(appDBDriver, stmt), n.ID, n.Label, n.URL, ws, n.Stack, loc, n.APIToken, n.WSKey, nowMillis())
+	if exists > 0 {
+		stmt := `UPDATE nodes SET label=?, url=?, ws=?, stack=?, location=?, api_token=?, ws_key=?, updated_at=?
+			WHERE id=?`
+		_, err := db.Exec(q(appDBDriver, stmt), n.Label, n.URL, ws, n.Stack, loc, n.APIToken, n.WSKey, nowMillis(), n.ID)
+		return err
+	}
+
+	var maxSort int64
+	if err := db.QueryRow(q(appDBDriver, `SELECT COALESCE(MAX(sort_order), -1) FROM nodes`)).Scan(&maxSort); err != nil {
+		return err
+	}
+	n.Sort = maxSort + 1
+	stmt := `INSERT INTO nodes (id, label, url, ws, stack, location, api_token, ws_key, sort_order, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	_, err := db.Exec(q(appDBDriver, stmt), n.ID, n.Label, n.URL, ws, n.Stack, loc, n.APIToken, n.WSKey, n.Sort, nowMillis())
 	return err
 }
 
@@ -189,12 +202,12 @@ func lookupNodeToken(id string) (apiToken, wsKey string, ok bool) {
 }
 
 // allNodeTargets 列出全部节点（库优先，库为空才退回 setting.json 节点池），按 id 去重。
-// 批量下发与节点多选列表用它；顺序稳定，前端选择器不会每次刷新都跳位置。
+// 批量下发与节点多选列表用它；顺序跟节点池一致（sort_order, id），运维在控制台调过顺序后这里同步变。
 func allNodeTargets() []nodeTarget {
 	out := make([]nodeTarget, 0, 8)
 	seen := make(map[string]bool, 8)
 	if appDB != nil {
-		rows, err := appDB.Query(q(appDBDriver, `SELECT id, label, url, ws, api_token FROM nodes ORDER BY id`))
+		rows, err := appDB.Query(q(appDBDriver, `SELECT id, label, url, ws, api_token FROM nodes ORDER BY sort_order, id`))
 		if err == nil {
 			defer rows.Close()
 			for rows.Next() {

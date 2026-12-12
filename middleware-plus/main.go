@@ -688,6 +688,8 @@ func main() {
 	admin.Get("/usage", adminUsageHandler)
 	admin.Get("/nodes", adminNodesHandler)
 	admin.Post("/nodes", adminCreateNodeHandler)
+	// 重排：拖动节点改变池内顺序（= 转发优先级）。必须放在 /nodes/:id 之前，静态段优先匹配。
+	admin.Post("/nodes/order", adminReorderNodesHandler)
 	admin.Get("/nodes/:id", adminGetNodeHandler)
 	admin.Put("/nodes/:id", adminUpdateNodeHandler)
 	admin.Delete("/nodes/:id", adminDeleteNodeHandler)

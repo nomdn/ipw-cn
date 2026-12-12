@@ -189,6 +189,8 @@ func initSchema(db *sql.DB, driver string) error {
 		)`},
 		// stack 只表示拨测/转发用的协议栈（DualStack / IPv4 / IPv6）；
 		// location 是独立能力位，节点可以既做拨测又承接 IP 归属地查询。
+		// sort_order 是节点在池里的顺序：转发按数组顺序重试，所以它同时就是优先级。
+		// 数值小的排前面；相等的（老库刚补列时全是 0）按 id 兜底，保证顺序稳定。
 		{"nodes", `CREATE TABLE IF NOT EXISTS nodes (
 			id VARCHAR(255) PRIMARY KEY,
 			label VARCHAR(255) NOT NULL DEFAULT '',
@@ -198,6 +200,7 @@ func initSchema(db *sql.DB, driver string) error {
 			location SMALLINT NOT NULL DEFAULT 0,
 			api_token TEXT NOT NULL DEFAULT '',
 			ws_key TEXT NOT NULL DEFAULT '',
+			sort_order BIGINT NOT NULL DEFAULT 0,
 			updated_at BIGINT NOT NULL DEFAULT 0
 		)`},
 		// 管理后台账号：username 为主键，密码只存 bcrypt 哈希，绝不存明文。
@@ -248,7 +251,17 @@ func initSchema(db *sql.DB, driver string) error {
 		log.Printf("[db] create probe index: %v", err)
 	}
 	migrateNodesLocation(db)
+	migrateNodesSortOrder(db)
 	return nil
+}
+
+// migrateNodesSortOrder 给老库补 sort_order 列。
+// 补列后所有节点都是 0，顺序仍按 id 兜底（与补列前一致）；运维在控制台拖一次就会写成 0..N-1。
+func migrateNodesSortOrder(db *sql.DB) {
+	_, err := db.Exec(`ALTER TABLE nodes ADD COLUMN sort_order BIGINT NOT NULL DEFAULT 0`)
+	if err != nil && !isDuplicateColumn(err) {
+		log.Printf("[db] add nodes.sort_order: %v", err)
+	}
 }
 
 // migrateNodesLocation 给老库补 location 列，并把旧的 stack='location' 迁成
