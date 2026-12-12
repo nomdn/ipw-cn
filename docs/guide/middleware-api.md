@@ -94,6 +94,40 @@ curl 'http://127.0.0.1:8091/'
   {"status":"ok"}
   ```
 
+## `GET /nodes`
+
+节点列表：返回本中间件当前实际在用的节点池，格式与前端 `config/index.ts` 的配置完全一致，供前端运行时拉取节点（替代写死在配置里的节点池）。两个版本（`middleware-go` / `middleware-plus`）都有这个接口，返回结构相同。
+
+```bash
+curl 'https://middleware-1.api-ipw.wsmdn.top/nodes'
+```
+
+无鉴权、不含任何凭据（api-keys / ws-keys / ws 标记都不输出），只读内存池。跨域放行同 [限流与跨域](#限流与跨域)。限流方面两个版本有差异：`middleware-plus` 与 `/` 一样不受限流；`middleware-go` 与转发口同受 `rate-limit` 约束（默认 120/min，节点列表是内存直读，开销可忽略）。
+
+**状态码**：`200`（始终成功；空池返回空数组而非报错）
+
+**返回结果实例**
+
+```json
+{
+  "APIBaseURL": {
+    "IPv6": [],
+    "IPv4": [
+      { "label": "新加坡 腾讯云", "id": "sg-1", "url": "https://sg-1.api-ipw.wsmdn.top/" }
+    ],
+    "DualStack": [
+      { "label": "美国 凤凰城 OCI", "id": "america-phoenix-oci", "url": "https://america-phoenix-oci.api-ipw.wsmdn.top/" },
+      { "label": "中国 江苏 移动", "id": "cn-jiangsu", "url": "https://cn-jiangsu.api-ipw.wsmdn.top/" }
+    ]
+  },
+  "IPLocationAPI": [
+    { "label": "美国 凤凰城 OCI", "id": "america-phoenix-oci", "url": "https://america-phoenix-oci.api-ipw.wsmdn.top/" }
+  ]
+}
+```
+
+字段说明：`APIBaseURL` 的 `IPv6` / `IPv4` / `DualStack` 三栈对应拨测节点池（whois / ssl / detail / dns / dnssec / tcping / speed），`IPLocationAPI` 对应 IP 归属查询（location / asn）。每条只含 `label` / `id` / `url` 三项，顺序即中间件转发时的优先级。
+
 ## `detail`
 
 网站探测明细：从 `api-base-url`（三栈平铺）找节点。目标走路径传入，可带完整 URL 与编码后的查询串。返回结构见 [节点 API](/guide/node-api) 的「网站探测明细」。

@@ -808,6 +808,11 @@ func main() {
 	}
 	app.Use(cors.New(corsConfig))
 
+	// 节点列表：供前端拉取，格式对齐前端 config/index.ts 的节点池。
+	// 只读内存池、不含凭据。必须注册在 CORS 之后前端才能跨域读取；
+	// 与转发口同受 limiter 约束（默认 120/min），节点列表是内存直读，开销可忽略。
+	app.Get("/nodes", nodeListHandler)
+
 	app.Get("/v1/*", middlewareHandler)
 	app.Get("/middleware/*", middlewareHandler)
 

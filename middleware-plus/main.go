@@ -663,6 +663,11 @@ func main() {
 	}
 	app.Use(cors.New(corsConfig))
 
+	// 节点列表：供前端拉取，格式对齐前端 config/index.ts 的节点池。
+	// 只读内存池、不含凭据。注册在 CORS 之后前端才能跨域读取；
+	// 放在 limiter 之前（和 / 一样不受限流），避免前端启动时批量拉取被 429 误伤。
+	app.Get("/nodes", nodeListHandler)
+
 	// 首次启动向导：探测进度 + 四步配置，全部公开（靠状态判断，不需要 JWT）。
 	app.Get("/setup/status", setupStatusHandler)
 	app.Post("/setup/test-database", setupTestDatabaseHandler)
