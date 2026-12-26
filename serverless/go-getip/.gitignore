@@ -1,0 +1,4 @@
+# compiled binary
+/go-getip
+go-getip.exe
+.env
